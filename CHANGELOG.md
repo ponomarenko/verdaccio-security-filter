@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.6.0...v1.6.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* show the typosquat target in security.rules and warn once per package ([#97](https://github.com/ponomarenko/verdaccio-security-filter/issues/97)) ([b889d48](https://github.com/ponomarenko/verdaccio-security-filter/commit/b889d48e0517687b927987ad68698f78d1113e3d))
+
 ## [1.6.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.5.1...v1.6.0) (2026-11-29)
 
 
