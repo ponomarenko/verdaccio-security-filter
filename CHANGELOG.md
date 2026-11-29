@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.5.1...v1.6.0) (2026-11-29)
+
+
+### Features
+
+* typosquatting detection ([#93](https://github.com/ponomarenko/verdaccio-security-filter/issues/93)) ([c60b53d](https://github.com/ponomarenko/verdaccio-security-filter/commit/c60b53dc1b9a57a8cc43cdc12e91bc0e85978c3e))
+
 ## [1.5.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.5.0...v1.5.1) (2026-11-16)
 
 
