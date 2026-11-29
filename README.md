@@ -71,6 +71,7 @@ This plugin implements **two independent security layers** for complete protecti
   - **Minimum Package Age** - Require packages to exist for a minimum number of days
   - **Minimum Version Age** - Require specific versions to exist for a minimum number of days
   - **Warn-Only Mode** - Log warnings without blocking
+- **Typosquatting Detection** - Block names one typo away from a popular npm package or your own protected names (`lodahs`, `expres`)
 - **Author Filtering** - Block packages based on author information
   - **Block by Author Name** - Block specific author names or patterns
   - **Block by Email** - Block specific email addresses or patterns
@@ -102,7 +103,6 @@ This plugin implements **two independent security layers** for complete protecti
 
 #### Planned
 - [ ] **Package signature verification** - check npm registry signatures and provenance attestations
-- [ ] **Typosquatting detection** - flag names within a small edit distance of popular packages
 
 #### Under consideration
 These wait for a concrete request:
@@ -112,6 +112,7 @@ These wait for a concrete request:
 
 #### Done
 - [x] **Dry-run mode** - `dryRun: true`
+- [x] **Typosquatting detection** - `typosquatting`: names within a small edit distance of popular packages
 - [x] **Webhook notifications** - `webhook`: block events as JSON or as a Slack message
 
 #### Not planned
@@ -574,6 +575,26 @@ The `slack` body:
 
 Every version is checked against the author rules: versions published by a blocked author are removed from the metadata, and the package is blocked as a whole only when no version is left.
 
+### Typosquatting Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `typosquatting.enabled` | `boolean` | `false` | Enable typosquatting detection |
+| `typosquatting.maxDistance` | `number` | `1` | Edits allowed between a name and a target; swapping two adjacent letters counts as one |
+| `typosquatting.minLength` | `number` | `5` | Names shorter than this are not checked |
+| `typosquatting.protectedNames` | `string[]` | `[]` | Extra names to protect, e.g. your internal packages |
+| `typosquatting.ignore` | `string[]` | `[]` | Names never flagged, for false positives |
+| `typosquatting.warnOnly` | `boolean` | `false` | Only warn, don't block |
+
+The targets are the top 1000 npm packages by downloads plus `protectedNames`. A name that is itself one of the ~17,000 established npm packages (such as `preact` next to `react`) is never flagged. The list ships with the plugin, so no request leaves the registry; maintainers refresh it with `npm run update:popular`.
+
+```yaml
+typosquatting:
+  enabled: true
+  protectedNames: ['@acme/core', 'acme-ui']
+  ignore: ['lodash-ext']
+```
+
 ### Error Handling Options
 
 | Option | Type | Default | Description |
@@ -809,7 +830,7 @@ authorFilter:
 5. **Enable Author Filtering** - Block packages from untrusted authors or regions
 6. **Enable Metrics** - Track security events for audit and compliance
 7. **Regular Updates** - Keep the plugin and CVE database cache updated
-8. **Test Rules** - Use dry run mode (planned) before applying strict rules
+8. **Test Rules** - Use dry-run mode (`dryRun: true`) before applying strict rules
 9. **Monitor Logs** - Review security logs regularly for suspicious activity
 
 ## 🐛 Troubleshooting
