@@ -125,7 +125,7 @@ These wait for a concrete request:
 ### Prerequisites
 
 - Node.js >= 22.0.0
-- Verdaccio >= 5.0.0
+- Verdaccio >= 5.0.0; 7.x recommended. Verdaccio 6 depends on a `minimatch` version with a known denial-of-service issue ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)), fixed in Verdaccio 7.
 
 ```bash
 npm install -g verdaccio
