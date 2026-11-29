@@ -6,6 +6,7 @@
  * OSV is stubbed: osv-stub.js, preloaded into Verdaccio, sends its calls to a local server in this process,
  * so no test touches the network; the webhook receiver is local.
  */
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
@@ -16,6 +17,15 @@ import { AddressInfo } from 'net';
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const START_VERDACCIO = "require('verdaccio').runServer(process.argv[1]).then(app => app.listen(Number(process.argv[2]), '127.0.0.1'))";
 const VERSIONS = ['1.0.0', '1.5.0', '2.0.0'];
+
+/** The uplink signs every version like npm; 1.5.0's integrity is altered after signing. */
+const SIGNING = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const SIGNING_KEY = { keyid: 'SHA256:e2e', key: SIGNING.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), expires: null };
+function signedDist(name: string, version: string) {
+    const integrity = `sha512-${Buffer.from(version).toString('base64')}`;
+    const sig = crypto.sign('sha256', Buffer.from(`${name}@${version}:${integrity}`), SIGNING.privateKey).toString('base64');
+    return { integrity: version === '1.5.0' ? 'sha512-dGFtcGVyZWQ=' : integrity, signatures: [{ keyid: SIGNING_KEY.keyid, sig }] };
+}
 
 /** What the stubbed OSV answers; replaced per test. A thrown error drops the connection. */
 let osvHandler: () => Promise<Response> = async () => Response.json({ vulns: [] });
@@ -48,7 +58,11 @@ function createUplink(): http.Server {
             name,
             version,
             license: version === '1.0.0' ? 'GPL-3.0' : 'MIT',
-            dist: { tarball: `${base}/${name}/-/${file}-${version}.tgz`, shasum: 'da39a3ee5e6b4b0d3255bfef95601890afd80709' },
+            dist: {
+                tarball: `${base}/${name}/-/${file}-${version}.tgz`,
+                shasum: 'da39a3ee5e6b4b0d3255bfef95601890afd80709',
+                ...signedDist(name, version),
+            },
         }]));
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify({ name, 'dist-tags': { latest: '2.0.0' }, versions, time: {} }));
@@ -304,6 +318,16 @@ describe('plugin inside a running Verdaccio', () => {
 
             expect(versionsOf(metadata)).toEqual(['1.5.0', '2.0.0']);
             expect(metadata.body['dist-tags']).toEqual({ latest: '2.0.0' });
+        });
+    });
+
+    describe('registry signatures', () => {
+        it('keeps the uplink signatures through Verdaccio and removes the tampered version', async () => {
+            registry = await startRegistry({ mode: 'blacklist', signatures: { enabled: true, keys: [SIGNING_KEY] } });
+
+            const metadata = await registry.get('/demo-pkg');
+
+            expect(versionsOf(metadata)).toEqual(['1.0.0', '2.0.0']);
         });
     });
 

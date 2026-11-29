@@ -83,6 +83,11 @@ filters:
       minVersionAgeDays: 7       # Versions must exist for 1 week
       warnOnly: false            # Block, don't just warn
 
+    # Registry signatures - remove versions whose npm signature does not verify
+    signatures:
+      enabled: true
+      onMissing: warn            # Internal packages have no npm signature
+
     # Typosquatting - block names one typo away from popular packages
     typosquatting:
       enabled: true

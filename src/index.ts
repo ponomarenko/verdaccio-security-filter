@@ -13,6 +13,7 @@ import { LicenseChecker } from './lib/license-checker';
 import { PackageAgeChecker } from './lib/package-age-checker';
 import { AuthorChecker } from './lib/author-checker';
 import { TyposquatChecker, TyposquatResult } from './lib/typosquat-checker';
+import { SignatureChecker } from './lib/signature-checker';
 import { LRUCache } from './lib/lru-cache';
 import { WebhookNotifier } from './lib/webhook';
 
@@ -25,7 +26,7 @@ const PLUGIN_VERSION: string = JSON.parse(readFileSync(join(__dirname, '..', 'pa
  * and the middleware is the only place that can still change the HTTP response.
  */
 const filterBlocks = new LRUCache<string, { security: Record<string, any>; at: number }>(1000);
-const TYPOSQUAT_WARN_REPEAT_MS = 10 * 60 * 1000;
+const WARN_REPEAT_MS = 10 * 60 * 1000;
 
 /** Body of every 403 the plugin sends. npm prints `error`, so the reason has to be in it. */
 function forbiddenBody(packageName: string, reason: string, extra: Record<string, any> = {}): Record<string, any> {
@@ -60,6 +61,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     private readonly packageAgeChecker: PackageAgeChecker;
     private readonly authorChecker: AuthorChecker;
     private readonly typosquatChecker: TyposquatChecker;
+    private readonly signatureChecker: SignatureChecker;
+    private readonly unsignedWarnedAt = new LRUCache<string, number>(5000);
     // One install hits the same name from the middleware, filter_metadata and every tarball.
     private readonly typosquatWarnedAt = new LRUCache<string, number>(5000);
 
@@ -95,6 +98,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         this.packageAgeChecker = new PackageAgeChecker(this.config.packageAge);
         this.authorChecker = new AuthorChecker(this.config.authorFilter);
         this.typosquatChecker = new TyposquatChecker(this.config.typosquatting);
+        this.signatureChecker = new SignatureChecker(this.config.signatures);
 
         // Security rules configuration
         this.securityRules = {
@@ -204,6 +208,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         if (this.config.packageAge?.enabled) features.push('package-age-verification');
         if (this.config.authorFilter?.enabled) features.push('author-filtering');
         if (this.config.typosquatting?.enabled) features.push('typosquat-detection');
+        if (this.config.signatures?.enabled) features.push('registry-signatures');
         if (this.securityRules.versionRangeRules.length > 0) features.push('version-range-rules');
         if (this.securityRules.blockedPatterns.length > 0) features.push('pattern-blocking');
         if (this.securityRules.blockedVersions.length > 0) features.push('version-blocking');
@@ -593,6 +598,43 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 }
             }
 
+            // 3b. Registry signatures - every version; invalid ones are removed
+            if (this.signatureChecker.enabled) {
+                const check = (data: Version) => this.signatureChecker.check(packageName, data, pkg.time?.[data.version] as string | undefined);
+                const statuses = Object.values(pkg.versions || {}).map(data => [data.version, check(data)] as const);
+
+                const unsigned = statuses.filter(([, r]) => r.status === 'missing').map(([v]) => v);
+                const now = Date.now();
+                if (unsigned.length > 0 && this.signatureChecker.onMissing === 'warn'
+                    && now - (this.unsignedWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
+                    this.unsignedWarnedAt.set(packageName, now);
+                    this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: ${unsigned.length} unsigned version(s)`);
+                }
+
+                const tolerated = statuses.filter(([, r]) => r.status === 'invalid' && r.allowed).map(([v]) => v);
+                if (tolerated.length > 0) {
+                    this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: invalid signature on ${tolerated.join(', ')} (warn-only mode)`);
+                }
+
+                const rejected = this._rejectedVersions(pkg, check);
+                if (rejected.all) {
+                    const reason = rejected.first.reason || 'Invalid registry signature';
+                    this.logger.warn(`[filter_metadata] SIGNATURE BLOCKED: ${packageName} - ${reason}`);
+                    this.metrics.recordBlock(packageName, '*', reason);
+
+                    return this._blockedPackage(pkg, reason);
+                }
+
+                if (rejected.versions.length > 0) {
+                    for (const reason of new Set(rejected.results.map(([, r]) => r.reason || 'Invalid registry signature'))) {
+                        const versions = rejected.results.filter(([, r]) => r.reason === reason).map(([v]) => v);
+                        this.logger.warn(`[filter_metadata] SIGNATURE FILTERED: ${packageName}: ${versions.join(', ')} - ${reason}`);
+                        this.metrics.recordFiltered(packageName, versions, reason);
+                    }
+                    pkg = this._removeVersions(pkg, rejected.versions);
+                }
+            }
+
             // 4. Package Age Check
             if (this.config.packageAge?.enabled) {
                 // 4a. Check overall package age (minPackageAgeDays)
@@ -719,7 +761,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         const typosquat = whitelistMode ? { allowed: true } as TyposquatResult : this.typosquatChecker.check(packageName);
         if (typosquat.warnOnly && typosquat.reason) {
             const now = Date.now();
-            if (now - (this.typosquatWarnedAt.get(packageName) ?? -Infinity) >= TYPOSQUAT_WARN_REPEAT_MS) {
+            if (now - (this.typosquatWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
                 this.typosquatWarnedAt.set(packageName, now);
                 this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
             }
@@ -811,5 +853,6 @@ export { LicenseChecker } from './lib/license-checker';
 export { PackageAgeChecker } from './lib/package-age-checker';
 export { AuthorChecker } from './lib/author-checker';
 export { TyposquatChecker } from './lib/typosquat-checker';
+export { SignatureChecker } from './lib/signature-checker';
 
 export * from './types';

@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import SecurityFilterPlugin from '../src/index';
 import { PluginOptions } from '@verdaccio/types';
 
@@ -1232,6 +1233,77 @@ describe('SecurityFilterPlugin', () => {
             plugin.destroy();
 
             expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+    });
+    describe('registry signatures', () => {
+        const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+        const keys = [{ keyid: 'SHA256:test', key: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), expires: null }];
+        const signed = (name: string, version: string, tampered = false): any => {
+            const integrity = `sha512-${version}==`;
+            const sig = crypto.sign('sha256', Buffer.from(`${name}@${version}:${integrity}`), pair.privateKey).toString('base64');
+            return { name, version, dist: { integrity: tampered ? 'sha512-evil==' : integrity, signatures: [{ keyid: 'SHA256:test', sig }] } };
+        };
+        const unsigned = (name: string, version: string): any => ({ name, version, dist: { integrity: `sha512-${version}==` } });
+        const metadata = (versions: any[]): any => ({
+            name: versions[0].name,
+            versions: Object.fromEntries(versions.map(v => [v.version, v])),
+            'dist-tags': { latest: versions[versions.length - 1].version },
+        });
+        const plugin = (signatures: Record<string, any> = {}, extra: Record<string, any> = {}) =>
+            new SecurityFilterPlugin({ mode: 'blacklist', signatures: { enabled: true, keys, ...signatures }, ...extra } as any, pluginOptions);
+
+        it('should remove a version with an invalid signature', async () => {
+            const p = plugin();
+            const filtered = jest.spyOn((p as any).metrics, 'recordFiltered');
+
+            const result: any = await p.filter_metadata(metadata([signed('sig-lib', '1.0.0'), signed('sig-lib', '2.0.0', true)]));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+            expect(filtered).toHaveBeenCalledWith('sig-lib', ['2.0.0'], 'Invalid registry signature');
+        });
+
+        it('should block the package when every signature is invalid', async () => {
+            const p = plugin();
+
+            const result: any = await p.filter_metadata(metadata([signed('sig-bad', '1.0.0', true)]));
+            p.destroy();
+
+            expect(result.security).toMatchObject({ blocked: true, reason: 'Invalid registry signature' });
+        });
+
+        it('should keep unsigned versions by default and warn once per package', async () => {
+            pluginOptions.logger.warn.mockClear();
+            const p = plugin();
+            const pkg = () => metadata([unsigned('internal-lib', '1.0.0'), unsigned('internal-lib', '2.0.0')]);
+
+            const first: any = await p.filter_metadata(pkg());
+            await p.filter_metadata(pkg());
+            p.destroy();
+
+            expect(Object.keys(first.versions)).toEqual(['1.0.0', '2.0.0']);
+            const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('unsigned'));
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('internal-lib: 2 unsigned version(s)');
+        });
+
+        it('should remove unsigned versions with onMissing block', async () => {
+            const p = plugin({ onMissing: 'block' });
+
+            const result: any = await p.filter_metadata(metadata([unsigned('mixed-lib', '1.0.0'), signed('mixed-lib', '2.0.0')]));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['2.0.0']);
+        });
+
+        it('should serve the package untouched in dry-run mode', async () => {
+            const p = plugin({}, { dryRun: true });
+            const pkg = metadata([signed('dry-sig', '1.0.0', true)]);
+
+            const result = await p.filter_metadata(pkg);
+            p.destroy();
+
+            expect(result).toBe(pkg);
         });
     });
 });
