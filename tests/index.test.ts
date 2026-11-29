@@ -1191,6 +1191,17 @@ describe('SecurityFilterPlugin', () => {
             expect(result).toBe(pkg);
         });
 
+        it('should not flag a package the whitelist allows', async () => {
+            const plugin = new SecurityFilterPlugin({
+                mode: 'whitelist', whitelist: { packages: ['acme-cor'], patterns: [] }, typosquatting,
+            } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('acme-cor'));
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+
         it('should allow established packages', async () => {
             const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting } as any, pluginOptions);
 

@@ -12,7 +12,7 @@ import { CVEChecker } from './lib/cve-checker';
 import { LicenseChecker } from './lib/license-checker';
 import { PackageAgeChecker } from './lib/package-age-checker';
 import { AuthorChecker } from './lib/author-checker';
-import { TyposquatChecker } from './lib/typosquat-checker';
+import { TyposquatChecker, TyposquatResult } from './lib/typosquat-checker';
 import { LRUCache } from './lib/lru-cache';
 import { WebhookNotifier } from './lib/webhook';
 
@@ -694,7 +694,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      */
     private async _checkPackageBlock(packageName: string, version?: string): Promise<{ blocked: boolean; reason: string }> {
         // 1. Whitelist mode
-        if (this.config.mode === 'whitelist') {
+        const whitelistMode = this.config.mode === 'whitelist';
+        if (whitelistMode) {
             const whitelistCheck = this.whitelistChecker.isWhitelisted(packageName, version);
             if (!whitelistCheck.allowed) {
                 return { blocked: true, reason: whitelistCheck.reason || 'Package is not in whitelist' };
@@ -711,8 +712,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             return { blocked: true, reason: 'Package scope not allowed' };
         }
 
-        // 4. Name a typo away from a popular or protected package
-        const typosquat = this.typosquatChecker.check(packageName);
+        // 4. Name a typo away from a popular or protected package; an explicit whitelist entry wins
+        const typosquat = whitelistMode ? { allowed: true } as TyposquatResult : this.typosquatChecker.check(packageName);
         if (typosquat.warnOnly && typosquat.reason) {
             this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
         } else if (!typosquat.allowed) {
