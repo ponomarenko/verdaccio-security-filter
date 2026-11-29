@@ -1,26 +1,26 @@
 /**
- * End-to-end tests: a real Verdaccio, started in-process, loads the BUILT plugin
+ * End-to-end tests: a real Verdaccio, started in a child process, loads the BUILT plugin
  * (run `npm run build` first; `npm run test:e2e` does it) and proxies a mock uplink.
- * OSV is stubbed through global fetch, so no test touches the network; the webhook receiver is local.
+ * Verdaccio 7 loads ESM-only packages that Jest cannot require, hence the separate process. It is started
+ * through runServer, not the CLI, because the CLI refuses Node < 24 and CI runs Node 22.
+ * OSV is stubbed: osv-stub.js, preloaded into Verdaccio, sends its calls to a local server in this process,
+ * so no test touches the network; the webhook receiver is local.
  */
 import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { execFile } from 'child_process';
+import { ChildProcess, execFile, spawn } from 'child_process';
 import { AddressInfo } from 'net';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { runServer } = require('verdaccio');
-
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const START_VERDACCIO = "require('verdaccio').runServer(process.argv[1]).then(app => app.listen(Number(process.argv[2]), '127.0.0.1'))";
 const VERSIONS = ['1.0.0', '1.5.0', '2.0.0'];
-const OSV_URL = 'https://api.osv.dev/';
 
-const realFetch = global.fetch;
-/** What the stubbed OSV answers; replaced per test. */
+/** What the stubbed OSV answers; replaced per test. A thrown error drops the connection. */
 let osvHandler: () => Promise<Response> = async () => Response.json({ vulns: [] });
 let osvCalls = 0;
+let osvStubPort: number;
 
 function listen(server: http.Server): Promise<number> {
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)));
@@ -56,6 +56,43 @@ function createUplink(): http.Server {
     return server;
 }
 
+/** Stands in for api.osv.dev; Verdaccio's OSV calls arrive here through osv-stub.js. */
+function createOsvStub(): http.Server {
+    return http.createServer(async (req, res) => {
+        osvCalls++;
+        try {
+            const response = await osvHandler();
+            res.writeHead(response.status, { 'content-type': 'application/json' });
+            res.end(await response.text());
+        } catch {
+            res.destroy();
+        }
+    });
+}
+
+/** A port that was free a moment ago, for Verdaccio's --listen. */
+async function freePort(): Promise<number> {
+    const server = http.createServer();
+    const port = await listen(server);
+    await close(server);
+    return port;
+}
+
+async function waitForPing(url: string, child: ChildProcess, output: () => string): Promise<void> {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+        if (child.exitCode !== null) throw new Error(`Verdaccio exited with ${child.exitCode}:\n${output()}`);
+        try {
+            if ((await fetch(`${url}/-/ping`)).ok) return;
+        } catch {
+            // not listening yet
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    child.kill('SIGKILL');
+    throw new Error(`Verdaccio did not start within 30s:\n${output()}`);
+}
+
 interface Registry {
     get(urlPath: string): Promise<{ status: number; body: any }>;
     request(method: string, urlPath: string, body?: unknown): Promise<{ status: number; body: any }>;
@@ -73,9 +110,8 @@ async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Reg
     fs.symlinkSync(REPO_ROOT, path.join(dir, 'plugins', 'verdaccio-security-filter'), 'dir');
 
     const config = { ...pluginConfig, cveCheck: pluginConfig.cveCheck && { cacheDir: path.join(dir, 'cve-cache'), ...(pluginConfig.cveCheck as object) } };
-    const app: http.Server = await runServer({
-        self_path: path.join(dir, 'config.yaml'),
-        configPath: path.join(dir, 'config.yaml'),
+    // JSON is valid YAML.
+    fs.writeFileSync(path.join(dir, 'config.yaml'), JSON.stringify({
         storage: path.join(dir, 'storage'),
         plugins: path.join(dir, 'plugins'),
         auth: { htpasswd: { file: path.join(dir, 'htpasswd') } },
@@ -88,11 +124,32 @@ async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Reg
         filters: { 'security-filter': config },
         middlewares: { 'security-filter': config },
         log: { type: 'stdout', format: 'json', level: 'fatal' },
+    }));
+
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}`;
+    let output = '';
+    const child = spawn(process.execPath, [
+        '--require', path.join(__dirname, 'osv-stub.js'), '-e', START_VERDACCIO, path.join(dir, 'config.yaml'), String(port),
+    ], {
+        cwd: REPO_ROOT,
+        env: { ...process.env, OSV_STUB_URL: `http://127.0.0.1:${osvStubPort}/` },
+        stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const port = await listen(app);
+    child.stdout!.on('data', chunk => (output += chunk));
+    child.stderr!.on('data', chunk => (output += chunk));
+    const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+
+    try {
+        await waitForPing(url, child, () => output);
+    } catch (error) {
+        await close(uplink);
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw error;
+    }
 
     const request = async (method: string, urlPath: string, body?: unknown) => {
-        const response = await realFetch(`http://127.0.0.1:${port}${urlPath}`, {
+        const response = await fetch(`${url}${urlPath}`, {
             method,
             headers: body ? { 'content-type': 'application/json' } : undefined,
             body: body ? JSON.stringify(body) : undefined,
@@ -106,11 +163,12 @@ async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Reg
     };
 
     return {
-        url: `http://127.0.0.1:${port}`,
+        url,
         request,
         get: urlPath => request('GET', urlPath),
         async stop() {
-            await Promise.all([close(app), close(uplink)]);
+            child.kill();
+            await Promise.all([exited, close(uplink)]);
             fs.rmSync(dir, { recursive: true, force: true });
         },
     };
@@ -120,20 +178,16 @@ const versionsOf = (response: { body: any }) => Object.keys(response.body.versio
 
 describe('plugin inside a running Verdaccio', () => {
     let registry: Registry;
+    let osvStub: http.Server;
 
-    beforeAll(() => {
-        // The plugin calls OSV through global fetch; everything else goes to the real one.
-        global.fetch = ((input: any, init?: any) => {
-            if (String(input?.url ?? input).startsWith(OSV_URL)) {
-                osvCalls++;
-                return osvHandler();
-            }
-            return realFetch(input, init);
-        }) as typeof fetch;
+    beforeAll(async () => {
+        osvStub = createOsvStub();
+        osvStubPort = await listen(osvStub);
     });
 
-    afterAll(() => {
-        global.fetch = realFetch;
+    afterAll(async () => {
+        osvStub.closeAllConnections();
+        await close(osvStub);
     });
 
     beforeEach(() => {
