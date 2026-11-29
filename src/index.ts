@@ -25,6 +25,7 @@ const PLUGIN_VERSION: string = JSON.parse(readFileSync(join(__dirname, '..', 'pa
  * and the middleware is the only place that can still change the HTTP response.
  */
 const filterBlocks = new LRUCache<string, { security: Record<string, any>; at: number }>(1000);
+const TYPOSQUAT_WARN_REPEAT_MS = 10 * 60 * 1000;
 
 /** Body of every 403 the plugin sends. npm prints `error`, so the reason has to be in it. */
 function forbiddenBody(packageName: string, reason: string, extra: Record<string, any> = {}): Record<string, any> {
@@ -59,6 +60,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     private readonly packageAgeChecker: PackageAgeChecker;
     private readonly authorChecker: AuthorChecker;
     private readonly typosquatChecker: TyposquatChecker;
+    // One install hits the same name from the middleware, filter_metadata and every tarball.
+    private readonly typosquatWarnedAt = new LRUCache<string, number>(5000);
 
     /**
      * Creates a new SecurityFilterPlugin instance
@@ -715,7 +718,11 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         // 4. Name a typo away from a popular or protected package; an explicit whitelist entry wins
         const typosquat = whitelistMode ? { allowed: true } as TyposquatResult : this.typosquatChecker.check(packageName);
         if (typosquat.warnOnly && typosquat.reason) {
-            this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
+            const now = Date.now();
+            if (now - (this.typosquatWarnedAt.get(packageName) ?? -Infinity) >= TYPOSQUAT_WARN_REPEAT_MS) {
+                this.typosquatWarnedAt.set(packageName, now);
+                this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
+            }
         } else if (!typosquat.allowed) {
             return { blocked: true, reason: typosquat.reason! };
         }
@@ -755,6 +762,13 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             if (this.securityRules.allowedScopes.length > 0 && !this.securityRules.allowedScopes.includes(scope)) {
                 rules.scopeNotInAllowedList = scope;
                 rules.allowedScopes = this.securityRules.allowedScopes;
+            }
+        }
+
+        if (this.config.mode !== 'whitelist') {
+            const typosquat = this.typosquatChecker.check(packageName);
+            if (!typosquat.allowed && typosquat.target) {
+                rules.typosquat = { target: typosquat.target, distance: typosquat.distance };
             }
         }
 
