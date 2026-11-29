@@ -586,7 +586,7 @@ Every version is checked against the author rules: versions published by a block
 | `typosquatting.ignore` | `string[]` | `[]` | Names never flagged, for false positives |
 | `typosquatting.warnOnly` | `boolean` | `false` | Only warn, don't block |
 
-The targets are the top 1000 npm packages by downloads plus `protectedNames`. A name that is itself one of the ~17,000 established npm packages (such as `preact` next to `react`) is never flagged. The list ships with the plugin, so no request leaves the registry; maintainers refresh it with `npm run update:popular`. In `mode: whitelist` the check is skipped: the whitelist already decides which names are allowed.
+The targets are the top 1000 npm packages by downloads plus `protectedNames`. A name that is itself one of the ~17,000 established npm packages (such as `preact` next to `react`) is never flagged. The list ships with the plugin, so no request leaves the registry, and results are cached per name (last 5000); maintainers refresh it with `npm run update:popular`. In `mode: whitelist` the check is skipped: the whitelist already decides which names are allowed.
 
 ```yaml
 typosquatting:

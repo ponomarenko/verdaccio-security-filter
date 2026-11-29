@@ -1,5 +1,8 @@
 import { TyposquatConfig } from '../types';
 import { POPULAR_PACKAGES, KNOWN_PACKAGES } from './popular-packages';
+import { LRUCache } from './lru-cache';
+
+type Match = { target: string; distance: number } | null;
 
 export interface TyposquatResult {
     allowed: boolean;
@@ -20,6 +23,8 @@ export class TyposquatChecker {
     private readonly targets: string[];
     private readonly skip: Set<string>;
     private readonly ignore: Set<string>;
+    // Searching ~1000 targets costs ~0.3ms; npm asks for the same names again and again.
+    private readonly matches = new LRUCache<string, Match>(5000);
 
     constructor(
         config?: TyposquatConfig,
@@ -42,23 +47,36 @@ export class TyposquatChecker {
             return { allowed: true };
         }
 
+        let match = this.matches.get(name);
+        if (match === undefined) {
+            match = this.findTarget(name);
+            this.matches.set(name, match);
+        }
+
+        if (!match) {
+            return { allowed: true };
+        }
+
+        return {
+            allowed: this.warnOnly,
+            reason: `Possible typosquat of "${match.target}" (distance ${match.distance})`,
+            target: match.target,
+            distance: match.distance,
+            warnOnly: this.warnOnly,
+        };
+    }
+
+    private findTarget(name: string): Match {
         for (const target of this.targets) {
             if (Math.abs(target.length - name.length) > this.maxDistance) {
                 continue;
             }
             const distance = osaDistance(name, target, this.maxDistance);
             if (distance <= this.maxDistance) {
-                return {
-                    allowed: this.warnOnly,
-                    reason: `Possible typosquat of "${target}" (distance ${distance})`,
-                    target,
-                    distance,
-                    warnOnly: this.warnOnly,
-                };
+                return { target, distance };
             }
         }
-
-        return { allowed: true };
+        return null;
     }
 
     getSummary(): { enabled: boolean; maxDistance: number; minLength: number; targets: number; warnOnly: boolean } {

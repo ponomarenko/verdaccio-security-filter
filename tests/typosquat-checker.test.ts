@@ -73,6 +73,19 @@ describe('TyposquatChecker', () => {
         expect(make({ maxDistance: 2 }).check('lodaxx')).toMatchObject({ allowed: false, distance: 2 });
     });
 
+    it('searches the targets once per name', () => {
+        const checker = make({ warnOnly: true });
+        const search = jest.spyOn(checker as any, 'findTarget');
+
+        const first = checker.check('lodahs');
+        const second = checker.check('Lodahs');
+        checker.check('zzzzzz');
+        checker.check('zzzzzz');
+
+        expect(second).toEqual(first);
+        expect(search).toHaveBeenCalledTimes(2);
+    });
+
     it('uses the bundled lists by default', () => {
         const checker = new TyposquatChecker({ enabled: true });
         expect(checker.check('expresss').target).toBe('express');
