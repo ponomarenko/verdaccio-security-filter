@@ -1170,6 +1170,29 @@ describe('SecurityFilterPlugin', () => {
             expect(next).not.toHaveBeenCalled();
         });
 
+        it('should name the typosquat target in security.rules', async () => {
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('lodahs'));
+            plugin.destroy();
+
+            expect(result.security.rules).toEqual({ typosquat: { target: 'lodash', distance: 1 } });
+        });
+
+        it('should warn once per package in warnOnly mode', async () => {
+            pluginOptions.logger.warn.mockClear();
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting: { ...typosquatting, warnOnly: true } } as any, pluginOptions);
+            const next = jest.fn();
+
+            await middleware(plugin)({ method: 'GET', url: '/lodahs' } as any, response(), next);
+            await plugin.filter_metadata(metadata('lodahs'));
+            await middleware(plugin)({ method: 'GET', url: '/lodahs/-/lodahs-1.0.0.tgz' } as any, response(), next);
+            plugin.destroy();
+
+            const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('TYPOSQUAT WARNING'));
+            expect(warnings).toHaveLength(1);
+        });
+
         it('should only warn in warnOnly mode', async () => {
             pluginOptions.logger.warn.mockClear();
             const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting: { ...typosquatting, warnOnly: true } } as any, pluginOptions);
