@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.6.1...v1.7.0) (2026-11-29)
+
+
+### Features
+
+* verify npm registry signatures ([#99](https://github.com/ponomarenko/verdaccio-security-filter/issues/99)) ([1ba8ea3](https://github.com/ponomarenko/verdaccio-security-filter/commit/1ba8ea34cd73156ba0dcf7127f95e5c64def8190))
+
 ## [1.6.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.6.0...v1.6.1) (2026-11-29)
 
 
