@@ -72,6 +72,20 @@ export interface TyposquatConfig {
     warnOnly?: boolean; // Only warn instead of blocking
 }
 
+/** A registry signing key, in the shape of npm's /-/npm/v1/keys endpoint. */
+export interface RegistryKey {
+    keyid: string;
+    key: string; // Base64 SPKI DER public key
+    expires: string | null;
+}
+
+export interface SignatureConfig {
+    enabled: boolean;
+    onMissing?: 'allow' | 'warn' | 'block'; // Versions without a verifiable signature (default warn)
+    warnOnly?: boolean; // Log invalid signatures instead of removing the version
+    keys?: RegistryKey[]; // Replaces the bundled npm keys
+}
+
 export interface AuthorFilterConfig {
     enabled: boolean;
     blockedAuthors?: string[]; // List of author names to block
@@ -105,6 +119,7 @@ export interface SecurityConfig extends Config {
     packageAge?: PackageAgeConfig;
     authorFilter?: AuthorFilterConfig;
     typosquatting?: TyposquatConfig;
+    signatures?: SignatureConfig;
 
     // Error handling strategy
     errorHandling?: {

@@ -71,6 +71,7 @@ This plugin implements **two independent security layers** for complete protecti
   - **Minimum Package Age** - Require packages to exist for a minimum number of days
   - **Minimum Version Age** - Require specific versions to exist for a minimum number of days
   - **Warn-Only Mode** - Log warnings without blocking
+- **Registry Signature Verification** - Remove versions whose npm registry signature does not verify
 - **Typosquatting Detection** - Block names one typo away from a popular npm package or your own protected names (`lodahs`, `expres`)
 - **Author Filtering** - Block packages based on author information
   - **Block by Author Name** - Block specific author names or patterns
@@ -102,16 +103,18 @@ This plugin implements **two independent security layers** for complete protecti
 ### 🔮 Roadmap
 
 #### Planned
-- [ ] **Package signature verification** - check npm registry signatures and provenance attestations
+Nothing right now; open an issue with a request.
 
 #### Under consideration
 These wait for a concrete request:
 - **Snyk integration** - OSV already includes GitHub Security Advisories, so a second source only helps if it knows more
 - **Auto-approve criteria** - approve by npm statistics; needs external requests on the request path
+- **Provenance attestations** - verify Sigstore provenance; needs a new dependency and requests to the registry
 - **CLI tool** and **GitHub Action** for checking a rule set outside Verdaccio
 
 #### Done
 - [x] **Dry-run mode** - `dryRun: true`
+- [x] **Registry signature verification** - `signatures`: npm registry signatures (ECDSA)
 - [x] **Typosquatting detection** - `typosquatting`: names within a small edit distance of popular packages
 - [x] **Webhook notifications** - `webhook`: block events as JSON or as a Slack message
 
@@ -593,6 +596,25 @@ typosquatting:
   enabled: true
   protectedNames: ['@acme/core', 'acme-ui']
   ignore: ['lodash-ext']
+```
+
+### Signature Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `signatures.enabled` | `boolean` | `false` | Verify npm registry signatures |
+| `signatures.onMissing` | `'allow' \| 'warn' \| 'block'` | `'warn'` | What to do with versions that have no verifiable signature |
+| `signatures.warnOnly` | `boolean` | `false` | Log invalid signatures instead of removing the version |
+| `signatures.keys` | `{ keyid, key, expires }[]` | npm's keys | Replaces the bundled keys, in the shape of `registry.npmjs.org/-/npm/v1/keys` |
+
+npm signs every version: the signature covers `<name>@<version>:<integrity>`. A version whose signature does not verify is removed from the metadata, and the package is blocked when no version is left. This catches accidental or naive corruption of `integrity` in Verdaccio's cache or on the way from the registry. Someone who can rewrite metadata deliberately can also delete the signature or point it at an unknown key, which turns the version into an *unsigned* one: only `onMissing: block` stops that. A signed manifest copied under another version number fails, because the version number is part of the signed text. The check does not catch a compromised author account, because npm signs those versions honestly.
+
+A version is *unsigned* when it has no signature, no `integrity`, or only signatures by unknown keys. Packages published straight to Verdaccio are unsigned. With the default `onMissing: warn` they are served, and one warning per package is logged at most every 10 minutes. An unknown key never blocks, so a key rotation at npm does not break installs; add the new key to `keys` to verify it. An expired key is accepted only for versions published before it expired. Tarball requests are not checked because they carry no metadata, the same as license and author filtering.
+
+```yaml
+signatures:
+  enabled: true
+  onMissing: warn
 ```
 
 ### Error Handling Options
