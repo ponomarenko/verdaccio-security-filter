@@ -29,8 +29,8 @@ export class SignatureChecker {
     readonly onMissing: 'allow' | 'warn' | 'block';
     private readonly warnOnly: boolean;
     private readonly keys: Map<string, { key: crypto.KeyObject; expires: number }>;
-    // Packages with thousands of versions would otherwise verify every one on every request.
-    private readonly statuses = new LRUCache<string, SignatureStatus>(20000);
+    // An install touches tens of thousands of versions; keys are hashed, so 100k entries stay ~10 MB.
+    private readonly statuses = new LRUCache<string, SignatureStatus>(100000);
 
     constructor(config?: SignatureConfig) {
         this.enabled = config?.enabled ?? false;
@@ -59,7 +59,9 @@ export class SignatureChecker {
     private status(name: string, data: Version, publishedAt?: string): SignatureStatus {
         const integrity = data.dist?.integrity;
         const signatures = (data.dist as { signatures?: Signature[] } | undefined)?.signatures ?? [];
-        const cacheKey = `${name}@${data.version}:${integrity}:${publishedAt}:${signatures.map(s => `${s.keyid}:${s.sig}`).join(',')}`;
+        const cacheKey = crypto.createHash('sha256')
+            .update(JSON.stringify([name, data.version, integrity, publishedAt, signatures.map(s => [s.keyid, s.sig])]))
+            .digest('base64');
 
         let status = this.statuses.get(cacheKey);
         if (status === undefined) {

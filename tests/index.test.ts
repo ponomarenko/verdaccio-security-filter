@@ -1296,6 +1296,27 @@ describe('SecurityFilterPlugin', () => {
             expect(Object.keys(result.versions)).toEqual(['2.0.0']);
         });
 
+        it('should reject a signed manifest moved under another version key', async () => {
+            const p = plugin({ onMissing: 'block' });
+            const pkg = metadata([signed('moved-lib', '1.0.0'), signed('moved-lib', '2.0.0')]);
+            pkg.versions['2.0.0'] = { ...pkg.versions['1.0.0'] };
+
+            const result: any = await p.filter_metadata(pkg);
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+
+        it('should check each version once per request', async () => {
+            const p = plugin();
+            const check = jest.spyOn((p as any).signatureChecker, 'check');
+
+            await p.filter_metadata(metadata([signed('once-lib', '1.0.0'), signed('once-lib', '2.0.0'), unsigned('once-lib', '3.0.0')]));
+            p.destroy();
+
+            expect(check).toHaveBeenCalledTimes(3);
+        });
+
         it('should serve the package untouched in dry-run mode', async () => {
             const p = plugin({}, { dryRun: true });
             const pkg = metadata([signed('dry-sig', '1.0.0', true)]);

@@ -600,10 +600,12 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
             // 3b. Registry signatures - every version; invalid ones are removed
             if (this.signatureChecker.enabled) {
-                const check = (data: Version) => this.signatureChecker.check(packageName, data, pkg.time?.[data.version] as string | undefined);
-                const statuses = Object.values(pkg.versions || {}).map(data => [data.version, check(data)] as const);
+                // Verify under the map key, so a signed manifest copied to another version key fails.
+                const statuses = Object.entries(pkg.versions || {}).map(([version, data]) => [version,
+                    this.signatureChecker.check(packageName, { ...data, version }, pkg.time?.[version] as string | undefined)] as const);
+                const versionsWith = (match: (r: typeof statuses[number][1]) => boolean) => statuses.filter(([, r]) => match(r)).map(([v]) => v);
 
-                const unsigned = statuses.filter(([, r]) => r.status === 'missing').map(([v]) => v);
+                const unsigned = versionsWith(r => r.status === 'missing');
                 const now = Date.now();
                 if (unsigned.length > 0 && this.signatureChecker.onMissing === 'warn'
                     && now - (this.unsignedWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
@@ -611,28 +613,28 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: ${unsigned.length} unsigned version(s)`);
                 }
 
-                const tolerated = statuses.filter(([, r]) => r.status === 'invalid' && r.allowed).map(([v]) => v);
+                const tolerated = versionsWith(r => r.status === 'invalid' && r.allowed);
                 if (tolerated.length > 0) {
                     this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: invalid signature on ${tolerated.join(', ')} (warn-only mode)`);
                 }
 
-                const rejected = this._rejectedVersions(pkg, check);
-                if (rejected.all) {
-                    const reason = rejected.first.reason || 'Invalid registry signature';
+                const invalid = versionsWith(r => !r.allowed && r.status === 'invalid');
+                const missing = versionsWith(r => !r.allowed && r.status === 'missing');
+                if (statuses.length > 0 && invalid.length + missing.length === statuses.length) {
+                    const reason = invalid.length > 0 ? 'Invalid registry signature' : 'Missing registry signature';
                     this.logger.warn(`[filter_metadata] SIGNATURE BLOCKED: ${packageName} - ${reason}`);
                     this.metrics.recordBlock(packageName, '*', reason);
 
                     return this._blockedPackage(pkg, reason);
                 }
 
-                if (rejected.versions.length > 0) {
-                    for (const reason of new Set(rejected.results.map(([, r]) => r.reason || 'Invalid registry signature'))) {
-                        const versions = rejected.results.filter(([, r]) => r.reason === reason).map(([v]) => v);
+                for (const [versions, reason] of [[invalid, 'Invalid registry signature'], [missing, 'Missing registry signature']] as const) {
+                    if (versions.length > 0) {
                         this.logger.warn(`[filter_metadata] SIGNATURE FILTERED: ${packageName}: ${versions.join(', ')} - ${reason}`);
                         this.metrics.recordFiltered(packageName, versions, reason);
                     }
-                    pkg = this._removeVersions(pkg, rejected.versions);
                 }
+                pkg = this._removeVersions(pkg, [...invalid, ...missing]);
             }
 
             // 4. Package Age Check
