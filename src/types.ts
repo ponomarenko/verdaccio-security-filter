@@ -63,6 +63,15 @@ export interface PackageAgeConfig {
     warnOnly?: boolean; // Only warn instead of blocking
 }
 
+export interface TyposquatConfig {
+    enabled: boolean;
+    maxDistance?: number; // Edits allowed; a swap of two adjacent letters counts as one (default 1)
+    minLength?: number; // Shorter names are not checked (default 5)
+    protectedNames?: string[]; // Extra names to protect, e.g. internal packages
+    ignore?: string[]; // Names never flagged
+    warnOnly?: boolean; // Only warn instead of blocking
+}
+
 export interface AuthorFilterConfig {
     enabled: boolean;
     blockedAuthors?: string[]; // List of author names to block
@@ -95,6 +104,7 @@ export interface SecurityConfig extends Config {
     webhook?: WebhookConfig;
     packageAge?: PackageAgeConfig;
     authorFilter?: AuthorFilterConfig;
+    typosquatting?: TyposquatConfig;
 
     // Error handling strategy
     errorHandling?: {
