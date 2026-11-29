@@ -1134,4 +1134,81 @@ describe('SecurityFilterPlugin', () => {
             expect(fetchMock).not.toHaveBeenCalled();
         });
     });
+    describe('typosquatting', () => {
+        const typosquatting = { enabled: true, protectedNames: ['acme-core'] };
+        const metadata = (name: string): any => ({
+            name,
+            versions: { '1.0.0': { name, version: '1.0.0' } },
+            'dist-tags': { latest: '1.0.0' },
+        });
+        const middleware = (plugin: SecurityFilterPlugin) => {
+            let fn: any;
+            plugin.register_middlewares({ use: jest.fn(f => { fn = f; }) } as any, {} as any, {} as any);
+            return fn;
+        };
+        const response = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), send: jest.fn() }) as any;
+
+        it('should block a near-miss of a popular package in filter_metadata', async () => {
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('lodahs'));
+            plugin.destroy();
+
+            expect(result.versions).toEqual({});
+            expect(result.security).toMatchObject({ blocked: true, reason: 'Possible typosquat of "lodash" (distance 1)' });
+        });
+
+        it('should return 403 for a tarball of a near-miss of a protected name', async () => {
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting } as any, pluginOptions);
+            const res = response();
+            const next = jest.fn();
+
+            await middleware(plugin)({ method: 'GET', url: '/acme-cor/-/acme-cor-1.0.0.tgz' } as any, res, next);
+            plugin.destroy();
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        it('should only warn in warnOnly mode', async () => {
+            pluginOptions.logger.warn.mockClear();
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting: { ...typosquatting, warnOnly: true } } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('lodahs'));
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+            expect(pluginOptions.logger.warn.mock.calls.flat().join('\n')).toContain('Possible typosquat of "lodash"');
+        });
+
+        it('should serve the package untouched in dry-run mode', async () => {
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', dryRun: true, typosquatting } as any, pluginOptions);
+            const pkg = metadata('lodahs');
+
+            const result = await plugin.filter_metadata(pkg);
+            plugin.destroy();
+
+            expect(result).toBe(pkg);
+        });
+
+        it('should not flag a package the whitelist allows', async () => {
+            const plugin = new SecurityFilterPlugin({
+                mode: 'whitelist', whitelist: { packages: ['acme-cor'], patterns: [] }, typosquatting,
+            } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('acme-cor'));
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+
+        it('should allow established packages', async () => {
+            const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting } as any, pluginOptions);
+
+            const result: any = await plugin.filter_metadata(metadata('preact'));
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+    });
 });

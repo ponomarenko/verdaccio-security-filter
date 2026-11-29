@@ -83,6 +83,11 @@ filters:
       minVersionAgeDays: 7       # Versions must exist for 1 week
       warnOnly: false            # Block, don't just warn
 
+    # Typosquatting - block names one typo away from popular packages
+    typosquatting:
+      enabled: true
+      protectedNames: []         # Add your internal package names here
+
     # Author filtering - block packages from untrusted sources
     authorFilter:
       enabled: true

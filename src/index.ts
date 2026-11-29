@@ -12,6 +12,7 @@ import { CVEChecker } from './lib/cve-checker';
 import { LicenseChecker } from './lib/license-checker';
 import { PackageAgeChecker } from './lib/package-age-checker';
 import { AuthorChecker } from './lib/author-checker';
+import { TyposquatChecker, TyposquatResult } from './lib/typosquat-checker';
 import { LRUCache } from './lib/lru-cache';
 import { WebhookNotifier } from './lib/webhook';
 
@@ -57,6 +58,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     private readonly licenseChecker: LicenseChecker;
     private readonly packageAgeChecker: PackageAgeChecker;
     private readonly authorChecker: AuthorChecker;
+    private readonly typosquatChecker: TyposquatChecker;
 
     /**
      * Creates a new SecurityFilterPlugin instance
@@ -89,6 +91,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         this.licenseChecker = new LicenseChecker(this.config.licenses);
         this.packageAgeChecker = new PackageAgeChecker(this.config.packageAge);
         this.authorChecker = new AuthorChecker(this.config.authorFilter);
+        this.typosquatChecker = new TyposquatChecker(this.config.typosquatting);
 
         // Security rules configuration
         this.securityRules = {
@@ -197,6 +200,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         if (this.licenseChecker.enabled) features.push('license-filtering');
         if (this.config.packageAge?.enabled) features.push('package-age-verification');
         if (this.config.authorFilter?.enabled) features.push('author-filtering');
+        if (this.config.typosquatting?.enabled) features.push('typosquat-detection');
         if (this.securityRules.versionRangeRules.length > 0) features.push('version-range-rules');
         if (this.securityRules.blockedPatterns.length > 0) features.push('pattern-blocking');
         if (this.securityRules.blockedVersions.length > 0) features.push('version-blocking');
@@ -690,7 +694,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      */
     private async _checkPackageBlock(packageName: string, version?: string): Promise<{ blocked: boolean; reason: string }> {
         // 1. Whitelist mode
-        if (this.config.mode === 'whitelist') {
+        const whitelistMode = this.config.mode === 'whitelist';
+        if (whitelistMode) {
             const whitelistCheck = this.whitelistChecker.isWhitelisted(packageName, version);
             if (!whitelistCheck.allowed) {
                 return { blocked: true, reason: whitelistCheck.reason || 'Package is not in whitelist' };
@@ -707,7 +712,15 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             return { blocked: true, reason: 'Package scope not allowed' };
         }
 
-        // 4. Exact version blocking and version range rules
+        // 4. Name a typo away from a popular or protected package; an explicit whitelist entry wins
+        const typosquat = whitelistMode ? { allowed: true } as TyposquatResult : this.typosquatChecker.check(packageName);
+        if (typosquat.warnOnly && typosquat.reason) {
+            this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
+        } else if (!typosquat.allowed) {
+            return { blocked: true, reason: typosquat.reason! };
+        }
+
+        // 5. Exact version blocking and version range rules
         const versionReason = version ? this._versionBlockReason(packageName, version) : null;
         if (versionReason) {
             return { blocked: true, reason: versionReason };
@@ -783,5 +796,6 @@ export { CVEChecker } from './lib/cve-checker';
 export { LicenseChecker } from './lib/license-checker';
 export { PackageAgeChecker } from './lib/package-age-checker';
 export { AuthorChecker } from './lib/author-checker';
+export { TyposquatChecker } from './lib/typosquat-checker';
 
 export * from './types';

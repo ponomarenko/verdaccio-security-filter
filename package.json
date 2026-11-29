@@ -37,6 +37,7 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
+    "update:popular": "node scripts/update-popular-packages.mjs",
     "test:e2e": "npm run build && jest --testMatch \"**/*.e2e.ts\" --coverage=false",
     "debug:verdaccio": "node --inspect-brk $(which verdaccio)",
     "debug:build": "npm run build && npm link",
@@ -59,6 +60,7 @@
     "@verdaccio/types": "^10.8.0",
     "eslint": "^10.15.0",
     "jest": "^30.5.2",
+    "npm-high-impact": "^1.13.0",
     "ts-jest": "^29.2.5",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.0.0"
