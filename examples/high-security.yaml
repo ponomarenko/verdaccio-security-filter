@@ -88,6 +88,12 @@ filters:
       enabled: true
       onMissing: warn            # Internal packages have no npm signature
 
+    # Provenance - remove versions published without provenance after the package adopted it
+    provenance:
+      enabled: true
+      onDowngrade: block
+      onMissing: allow           # Most packages never published with provenance
+
     # Typosquatting - block names one typo away from popular packages
     typosquatting:
       enabled: true

@@ -1327,4 +1327,116 @@ describe('SecurityFilterPlugin', () => {
             expect(result).toBe(pkg);
         });
     });
+
+    describe('provenance attestations', () => {
+        /** [version, has provenance, publish date] */
+        const metadata = (name: string, versions: [string, boolean, string][]): any => ({
+            name,
+            versions: Object.fromEntries(versions.map(([version, attested]) => [version, {
+                name,
+                version,
+                dist: attested
+                    ? { integrity: `sha512-${version}`, attestations: { url: 'https://example.test', provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } }
+                    : { integrity: `sha512-${version}` },
+            }])),
+            time: Object.fromEntries(versions.map(([version, , date]) => [version, `${date}T00:00:00.000Z`])),
+            'dist-tags': { latest: versions[versions.length - 1][0] },
+        });
+        const downgraded = (name: string) => metadata(name, [['1.0.0', true, '2024-01-01'], ['2.0.0', false, '2024-06-01']]);
+        const unattested = (name: string) => metadata(name, [['1.0.0', false, '2024-01-01'], ['2.0.0', false, '2024-06-01']]);
+        const plugin = (provenance: Record<string, any> = {}, extra: Record<string, any> = {}) =>
+            new SecurityFilterPlugin({ mode: 'blacklist', provenance: { enabled: true, ...provenance }, ...extra } as any, pluginOptions);
+
+        it('should remove a version that lost provenance', async () => {
+            const p = plugin();
+            const filtered = jest.spyOn((p as any).metrics, 'recordFiltered');
+
+            const result: any = await p.filter_metadata(downgraded('prov-lib'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+            expect(filtered).toHaveBeenCalledWith('prov-lib', ['2.0.0'], 'Provenance downgrade');
+        });
+
+        it('should block the package when every version is rejected', async () => {
+            const p = plugin({ onMissing: 'block' });
+            const blocked = jest.spyOn((p as any).metrics, 'recordBlock');
+
+            const result: any = await p.filter_metadata(unattested('prov-none'));
+            p.destroy();
+
+            expect(result.security).toMatchObject({ blocked: true, reason: 'Missing provenance' });
+            expect(blocked).toHaveBeenCalledWith('prov-none', '*', 'Missing provenance');
+        });
+
+        it('should keep packages without provenance by default', async () => {
+            const p = plugin();
+
+            const result: any = await p.filter_metadata(unattested('prov-plain'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+        });
+
+        it('should warn once per package with onMissing warn', async () => {
+            pluginOptions.logger.warn.mockClear();
+            const p = plugin({ onMissing: 'warn' });
+
+            const first: any = await p.filter_metadata(unattested('prov-warn'));
+            await p.filter_metadata(unattested('prov-warn'));
+            p.destroy();
+
+            expect(Object.keys(first.versions)).toEqual(['1.0.0', '2.0.0']);
+            const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('PROVENANCE WARNING'));
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('prov-warn: 2 version(s) - Missing provenance');
+        });
+
+        it('should keep a whitelisted package', async () => {
+            const p = plugin({}, { whitelist: { packages: ['prov-trusted'], patterns: [] } });
+
+            const result: any = await p.filter_metadata(downgraded('prov-trusted'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+        });
+
+        it('should keep a package matched by a whitelist pattern', async () => {
+            const p = plugin({}, { whitelist: { packages: [], patterns: ['^prov-pattern-'] } });
+
+            const result: any = await p.filter_metadata(downgraded('prov-pattern-lib'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+        });
+
+        it('should find a downgrade after an earlier step removed the first attested version', async () => {
+            const p = plugin({}, { blockedVersions: ['prov-cut@1.0.0'] });
+            const pkg = metadata('prov-cut', [['1.0.0', true, '2024-01-01'], ['1.1.0', false, '2024-02-01'], ['1.2.0', true, '2024-03-01']]);
+
+            const result: any = await p.filter_metadata(pkg);
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.2.0']);
+        });
+
+        it('should still check whitelisted packages in whitelist mode', async () => {
+            const p = plugin({}, { mode: 'whitelist', whitelist: { packages: ['prov-allowed'], patterns: [] } });
+
+            const result: any = await p.filter_metadata(downgraded('prov-allowed'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+
+        it('should serve the package untouched in dry-run mode', async () => {
+            const p = plugin({}, { dryRun: true });
+            const pkg = downgraded('prov-dry');
+
+            const result = await p.filter_metadata(pkg);
+            p.destroy();
+
+            expect(result).toBe(pkg);
+        });
+    });
 });
