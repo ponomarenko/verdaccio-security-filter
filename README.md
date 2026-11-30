@@ -72,6 +72,7 @@ This plugin implements **two independent security layers** for complete protecti
   - **Minimum Version Age** - Require specific versions to exist for a minimum number of days
   - **Warn-Only Mode** - Log warnings without blocking
 - **Registry Signature Verification** - Remove versions whose npm registry signature does not verify
+- **Provenance Downgrade Detection** - Remove versions published without npm provenance after the package started publishing with it
 - **Typosquatting Detection** - Block names one typo away from a popular npm package or your own protected names (`lodahs`, `expres`)
 - **Author Filtering** - Block packages based on author information
   - **Block by Author Name** - Block specific author names or patterns
@@ -109,12 +110,13 @@ Nothing right now; open an issue with a request.
 These wait for a concrete request:
 - **Snyk integration** - OSV already includes GitHub Security Advisories, so a second source only helps if it knows more
 - **Auto-approve criteria** - approve by npm statistics; needs external requests on the request path
-- **Provenance attestations** - verify Sigstore provenance; needs a new dependency and requests to the registry
+- **Sigstore verification of provenance** - verify the attestation bundle itself; needs a new dependency and requests to the registry
 - **CLI tool** and **GitHub Action** for checking a rule set outside Verdaccio
 
 #### Done
 - [x] **Dry-run mode** - `dryRun: true`
 - [x] **Registry signature verification** - `signatures`: npm registry signatures (ECDSA)
+- [x] **Provenance attestations** - `provenance`: presence and downgrade detection
 - [x] **Typosquatting detection** - `typosquatting`: names within a small edit distance of popular packages
 - [x] **Webhook notifications** - `webhook`: block events as JSON or as a Slack message
 
@@ -615,6 +617,25 @@ A version is *unsigned* when it has no signature, no `integrity`, or only signat
 signatures:
   enabled: true
   onMissing: warn
+```
+
+### Provenance Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `provenance.enabled` | `boolean` | `false` | Check npm provenance attestations |
+| `provenance.onDowngrade` | `'allow' \| 'warn' \| 'block'` | `'block'` | Versions without provenance published after the first version with it |
+| `provenance.onMissing` | `'allow' \| 'warn' \| 'block'` | `'allow'` | Packages that never published with provenance |
+
+A version published from CI with `npm publish --provenance` carries a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements) (`dist.attestations`, SLSA predicate type). Registry signatures do not help when an author's account or token is stolen: npm signs such a version honestly. A stolen token is usually used outside the project's CI, so the new version arrives without provenance while earlier versions had it. That is a *downgrade*: a version without provenance published after the earliest version with it. With the default `onDowngrade: block` it is removed from the metadata, so npm resolves the previous version; the package is blocked only when no version is left.
+
+Versions published before the package adopted provenance are kept. A version without a publish time counts as published last, and when the attested versions have no publish times every version without provenance counts as a downgrade. Most packages have never published with provenance, hence `onMissing: allow`; `warn` logs one warning per package at most every 10 minutes. A maintainer who once publishes by hand triggers a downgrade: add the package to `whitelist.packages` or `whitelist.patterns` to skip the check. The attestation is detected, not cryptographically verified, and tarball requests are not checked, the same as registry signatures.
+
+```yaml
+provenance:
+  enabled: true
+  onDowngrade: block
+  onMissing: allow
 ```
 
 ### Error Handling Options

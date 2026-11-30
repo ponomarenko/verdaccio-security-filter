@@ -62,6 +62,10 @@ function createUplink(): http.Server {
                 tarball: `${base}/${name}/-/${file}-${version}.tgz`,
                 shasum: 'da39a3ee5e6b4b0d3255bfef95601890afd80709',
                 ...signedDist(name, version),
+                // Published with provenance up to 1.5.0; 2.0.0 lost it.
+                ...(version === '2.0.0' ? {} : {
+                    attestations: { url: `${base}/-/npm/v1/attestations/${name}@${version}`, provenance: { predicateType: 'https://slsa.dev/provenance/v1' } },
+                }),
             },
         }]));
         res.setHeader('content-type', 'application/json');
@@ -328,6 +332,16 @@ describe('plugin inside a running Verdaccio', () => {
             const metadata = await registry.get('/demo-pkg');
 
             expect(versionsOf(metadata)).toEqual(['1.0.0', '2.0.0']);
+        });
+    });
+
+    describe('provenance attestations', () => {
+        it('keeps the uplink attestations through Verdaccio and removes the version without provenance', async () => {
+            // The uplink sends no publish times, so 2.0.0 counts as published after the first attested version.
+            // If Verdaccio dropped dist.attestations, every version would be "missing" and nothing removed.
+            registry = await startRegistry({ mode: 'blacklist', provenance: { enabled: true } });
+
+            expect(versionsOf(await registry.get('/demo-pkg'))).toEqual(['1.0.0', '1.5.0']);
         });
     });
 
