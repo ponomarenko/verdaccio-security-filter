@@ -563,6 +563,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
                 if (vulnerableVersions.length > 0 && !this.config.cveCheck.autoBlock) {
                     this.logger.warn(`[filter_metadata] CVE found in ${packageName}: ${vulnerableVersions.length} vulnerable version(s), autoBlock is off`);
+                    this.metrics.recordWarning(packageName, `Package has ${vulnerableVersions.length} vulnerable version(s)`, vulnerableVersions);
                 }
 
                 // If configured to auto-block, remove only the vulnerable versions -
@@ -616,11 +617,13 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     && now - (this.unsignedWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
                     this.unsignedWarnedAt.set(packageName, now);
                     this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: ${unsigned.length} unsigned version(s)`);
+                    this.metrics.recordWarning(packageName, 'Missing registry signature', unsigned);
                 }
 
                 const tolerated = versionsWith(r => r.status === 'invalid' && r.allowed);
                 if (tolerated.length > 0) {
                     this.logger.warn(`[filter_metadata] SIGNATURE WARNING: ${packageName}: invalid signature on ${tolerated.join(', ')} (warn-only mode)`);
+                    this.metrics.recordWarning(packageName, 'Invalid registry signature', tolerated);
                 }
 
                 const invalid = versionsWith(r => !r.allowed && r.status === 'invalid');
@@ -657,6 +660,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 if (warned.length > 0 && now - (this.provenanceWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
                     this.provenanceWarnedAt.set(packageName, now);
                     this.logger.warn(`[filter_metadata] PROVENANCE WARNING: ${packageName}: ${warned.length} version(s) - ${warned[0].reason}`);
+                    this.metrics.recordWarning(packageName, warned[0].reason || 'Provenance check failed', warned.map(r => r.version));
                 }
 
                 const rejected = results.filter(r => !r.allowed);
@@ -690,21 +694,29 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     this.metrics.recordBlock(packageName, '*', reason);
 
                     return this._blockedPackage(pkg, reason, { ageDays: ageResult.ageDays });
-                } else if (!ageResult.allowed && ageResult.warnOnly) {
+                } else if (ageResult.warnOnly) {
+                    // The checker reports a warn-only rejection as allowed with warnOnly set.
                     this.logger.warn(`[filter_metadata] AGE WARNING: ${packageName} - ${ageResult.reason} (warn-only mode)`);
+                    this.metrics.recordWarning(packageName, ageResult.reason || 'Package too new');
                 }
 
                 // 4b. Check per-version age (minVersionAgeDays) — filter out versions that are too new
                 if (this.config.packageAge.minVersionAgeDays) {
                     const removedVersions: string[] = [];
+                    const warnedVersions: string[] = [];
 
                     for (const version of Object.keys(pkg.versions || {})) {
                         const versionAgeResult = this.packageAgeChecker.checkVersionAge(pkg, version);
                         if (!versionAgeResult.allowed && !versionAgeResult.warnOnly) {
                             removedVersions.push(version);
-                        } else if (!versionAgeResult.allowed && versionAgeResult.warnOnly) {
+                        } else if (versionAgeResult.warnOnly) {
                             this.logger.warn(`[filter_metadata] VERSION AGE WARNING: ${packageName}@${version} - ${versionAgeResult.reason} (warn-only mode)`);
+                            warnedVersions.push(version);
                         }
+                    }
+
+                    if (warnedVersions.length > 0) {
+                        this.metrics.recordWarning(packageName, 'Version too new', warnedVersions);
                     }
 
                     if (removedVersions.length > 0) {
@@ -721,6 +733,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
                 if (rejected.versions.length > 0 && this.config.authorFilter.warnOnly) {
                     this.logger.warn(`[filter_metadata] AUTHOR WARNING: ${packageName}: ${rejected.versions.join(', ')} - ${rejected.first.reason} (warn-only mode)`);
+                    this.metrics.recordWarning(packageName, rejected.first.reason || 'Author not allowed', rejected.versions);
                 } else if (rejected.versions.length > 0) {
                     const reason = rejected.first.reason || 'Author not allowed';
                     const details = { blockedBy: rejected.first.blockedBy, authorInfo: rejected.first.authorInfo };
@@ -809,6 +822,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             if (now - (this.typosquatWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
                 this.typosquatWarnedAt.set(packageName, now);
                 this.logger.warn(`TYPOSQUAT WARNING: ${packageName} - ${typosquat.reason} (warn-only mode)`);
+                this.metrics.recordWarning(packageName, typosquat.reason || 'Possible typosquat');
             }
         } else if (!typosquat.allowed) {
             return { blocked: true, reason: typosquat.reason! };

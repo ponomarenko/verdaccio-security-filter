@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { WebhookNotifier, expandEnv, formatSlackText } from '../src/lib/webhook';
@@ -267,6 +268,87 @@ describe('WebhookNotifier', () => {
         });
     });
 
+    describe('signature', () => {
+        const headersOf = (call: number) => fetchMock.mock.calls[call][1].headers as Record<string, string>;
+
+        it('signs the timestamp and the body with the secret', async () => {
+            jest.spyOn(Date, 'now').mockReturnValue(1_767_000_000_123);
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, secret: '${HOOK_SECRET}' }, '1.0.0', log, { HOOK_SECRET: 's3cret' });
+            notifier.notify(blockEvent());
+            await notifier.flush();
+
+            const headers = headersOf(0);
+            const body = fetchMock.mock.calls[0][1].body as string;
+            const expected = crypto.createHmac('sha256', 's3cret').update(`1767000000.${body}`).digest('hex');
+            expect(headers['X-Webhook-Timestamp']).toBe('1767000000');
+            expect(headers['X-Webhook-Signature']).toBe(`sha256=${expected}`);
+        });
+
+        it('signs every attempt with a fresh timestamp', async () => {
+            jest.useFakeTimers();
+            fetchMock.mockResolvedValueOnce(response(503)).mockResolvedValueOnce(response(200));
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, secret: 's3cret' }, '1.0.0', log);
+            notifier.notify(blockEvent());
+            const flushed = notifier.flush();
+            await jest.advanceTimersByTimeAsync(1_000);
+            await flushed;
+
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            expect(Number(headersOf(1)['X-Webhook-Timestamp'])).toBeGreaterThan(Number(headersOf(0)['X-Webhook-Timestamp']));
+        });
+
+        it('sends no signature headers without a secret', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL }, '1.0.0', log);
+            notifier.notify(blockEvent());
+            await notifier.flush();
+
+            expect(headersOf(0)).not.toHaveProperty('X-Webhook-Signature');
+            expect(headersOf(0)).not.toHaveProperty('X-Webhook-Timestamp');
+        });
+
+        it('disables itself when the secret variable is not set, without logging the secret', () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, secret: '${HOOK_SECRET}' }, '1.0.0', log, {});
+
+            expect(notifier.enabled).toBe(false);
+            expect(log.error).toHaveBeenCalledWith('Webhook notifications are disabled: environment variable HOOK_SECRET is not set');
+        });
+    });
+
+    describe('events', () => {
+        const warnEvent = (overrides: Partial<MetricsData> = {}) => blockEvent({ event: 'warn', reason: 'Missing provenance', ...overrides });
+
+        it('sends only block events by default', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL }, '1.0.0', log);
+            notifier.notify(warnEvent());
+            notifier.notify(blockEvent({ event: 'author_blocked' }));
+            await notifier.flush();
+
+            expect(sentBodies()[0].events.map((e: MetricsData) => e.event)).toEqual(['author_blocked']);
+        });
+
+        it('sends warnings when events lists warn', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, events: ['warn'] }, '1.0.0', log);
+            notifier.notify(warnEvent());
+            notifier.notify(blockEvent());
+            await notifier.flush();
+
+            expect(sentBodies()[0].events.map((e: MetricsData) => e.event)).toEqual(['warn']);
+        });
+
+        it('ignores an unknown event kind and says so', () => {
+            new WebhookNotifier({ enabled: true, url: HOOK_URL, events: ['block', 'info' as any] }, '1.0.0', log);
+
+            expect(log.warn).toHaveBeenCalledWith('Unknown webhook event "info" ignored; use "block" or "warn"');
+        });
+
+        it('shows warnings as such in Slack', () => {
+            const text = formatSlackText([warnEvent(), warnEvent({ dryRun: true })]);
+
+            expect(text).toContain("• warning `lodash@4.17.20`: Missing provenance");
+            expect(text).toContain("• [DRY RUN] warning `lodash@4.17.20`: Missing provenance");
+        });
+    });
+
     describe('slack format', () => {
         it('posts a text message', async () => {
             const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, format: 'slack' }, '1.0.0', log);
@@ -357,6 +439,23 @@ describe('WebhookNotifier', () => {
 
             expect(sentBodies()[0].events[0].dryRun).toBe(true);
             expect(JSON.parse(consoleLog.mock.calls[0][0]).dryRun).toBe(true);
+        });
+
+        it('hands warnings to the webhook only', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, events: ['block', 'warn'] }, '1.0.0', log);
+            collector = new MetricsCollector({ enabled: true, output: 'stdout' }, true, log, notifier);
+
+            collector.recordWarning('lodash', 'Missing provenance', ['1.0.0', '2.0.0']);
+            collector.recordWarning('expres', 'Name is one typo away from express');
+            collector.flush();
+            await notifier.flush();
+
+            expect(consoleLog).not.toHaveBeenCalled();
+            expect(collector.getSummary()).toEqual({ block: 0, author_blocked: 0 });
+            expect(sentBodies()[0].events).toEqual([
+                expect.objectContaining({ event: 'warn', packageName: 'lodash', metadata: { versions: ['1.0.0', '2.0.0'] }, dryRun: true }),
+                expect.objectContaining({ event: 'warn', packageName: 'expres', version: '*', dryRun: true }),
+            ]);
         });
 
         it('leaves metrics untouched when no webhook is configured', () => {

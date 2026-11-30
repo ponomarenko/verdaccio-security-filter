@@ -109,6 +109,25 @@ export class MetricsCollector {
     }
 
     /**
+     * Hand a warn-only decision to the webhook. Warnings are not written to the metrics output or counted,
+     * so metrics consumers keep seeing block events only. Repeats are suppressed by the webhook.
+     */
+    recordWarning(packageName: string, reason: string, versions?: string[]): void {
+        if (!this.webhook?.enabled) {
+            return;
+        }
+
+        const event: MetricsData = {
+            timestamp: new Date().toISOString(),
+            event: 'warn',
+            packageName,
+            reason,
+            ...(versions && versions.length > 0 ? { metadata: { versions } } : { version: '*' }),
+        };
+        this.webhook.notify(this.dryRun ? { ...event, dryRun: true } : event);
+    }
+
+    /**
      * Flush metrics buffer to output
      */
     flush(): void {

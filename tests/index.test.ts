@@ -516,6 +516,7 @@ describe('SecurityFilterPlugin', () => {
             } as any;
 
             const plugin = new SecurityFilterPlugin(config, pluginOptions);
+            const warn = jest.spyOn((plugin as any).metrics, 'recordWarning');
             const pkg = makePkg('my-lib', { '1.0.0': 60, '2.0.0': 1 });
 
             const result = await plugin.filter_metadata(pkg);
@@ -523,6 +524,8 @@ describe('SecurityFilterPlugin', () => {
             // warnOnly: both versions should survive
             expect(result.versions['1.0.0']).toBeDefined();
             expect(result.versions['2.0.0']).toBeDefined();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenCalledWith('my-lib', 'Version too new', ['2.0.0']);
         });
 
         it('should not filter versions when minVersionAgeDays is not set', async () => {
@@ -860,10 +863,12 @@ describe('SecurityFilterPlugin', () => {
 
         it('should only warn about blocked authors in warnOnly mode', async () => {
             const plugin = new SecurityFilterPlugin({ mode: 'blacklist', authorFilter: { ...authorFilter, warnOnly: true } } as any, pluginOptions);
+            const warn = jest.spyOn((plugin as any).metrics, 'recordWarning');
 
             const result: any = await plugin.filter_metadata(metadata({ '1.0.0': good, '2.0.0': evil }, '2.0.0'));
 
             expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+            expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(String), ['2.0.0']);
         });
     });
 
@@ -1197,11 +1202,13 @@ describe('SecurityFilterPlugin', () => {
         it('should only warn in warnOnly mode', async () => {
             pluginOptions.logger.warn.mockClear();
             const plugin = new SecurityFilterPlugin({ mode: 'blacklist', typosquatting: { ...typosquatting, warnOnly: true } } as any, pluginOptions);
+            const warn = jest.spyOn((plugin as any).metrics, 'recordWarning');
 
             const result: any = await plugin.filter_metadata(metadata('lodahs'));
             plugin.destroy();
 
             expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+            expect(warn).toHaveBeenCalledWith('lodahs', expect.stringContaining('Possible typosquat of "lodash"'));
             expect(pluginOptions.logger.warn.mock.calls.flat().join('\n')).toContain('Possible typosquat of "lodash"');
         });
 
@@ -1275,6 +1282,7 @@ describe('SecurityFilterPlugin', () => {
         it('should keep unsigned versions by default and warn once per package', async () => {
             pluginOptions.logger.warn.mockClear();
             const p = plugin();
+            const warn = jest.spyOn((p as any).metrics, 'recordWarning');
             const pkg = () => metadata([unsigned('internal-lib', '1.0.0'), unsigned('internal-lib', '2.0.0')]);
 
             const first: any = await p.filter_metadata(pkg());
@@ -1285,6 +1293,7 @@ describe('SecurityFilterPlugin', () => {
             const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('unsigned'));
             expect(warnings).toHaveLength(1);
             expect(warnings[0]).toContain('internal-lib: 2 unsigned version(s)');
+            expect(warn).toHaveBeenCalledWith('internal-lib', 'Missing registry signature', ['1.0.0', '2.0.0']);
         });
 
         it('should remove unsigned versions with onMissing block', async () => {
@@ -1381,6 +1390,7 @@ describe('SecurityFilterPlugin', () => {
         it('should warn once per package with onMissing warn', async () => {
             pluginOptions.logger.warn.mockClear();
             const p = plugin({ onMissing: 'warn' });
+            const warn = jest.spyOn((p as any).metrics, 'recordWarning');
 
             const first: any = await p.filter_metadata(unattested('prov-warn'));
             await p.filter_metadata(unattested('prov-warn'));
@@ -1390,6 +1400,7 @@ describe('SecurityFilterPlugin', () => {
             const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('PROVENANCE WARNING'));
             expect(warnings).toHaveLength(1);
             expect(warnings[0]).toContain('prov-warn: 2 version(s) - Missing provenance');
+            expect(warn).toHaveBeenCalledWith('prov-warn', 'Missing provenance', ['1.0.0', '2.0.0']);
         });
 
         it('should keep a whitelisted package', async () => {
