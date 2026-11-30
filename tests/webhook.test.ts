@@ -357,6 +357,19 @@ describe('WebhookNotifier', () => {
             expect(log.warn).toHaveBeenCalledWith('webhook.events selects no events; nothing will be sent');
         });
 
+        it('keeps block repeats suppressed while many warnings arrive', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, events: ['block', 'warn'] }, '1.0.0', log);
+            notifier.notify(blockEvent());
+            for (let i = 0; i < 6000; i++) {
+                notifier.notify(warnEvent({ packageName: `internal-${i}` }));
+            }
+            notifier.notify(blockEvent());
+            await notifier.flush();
+
+            const blocks = sentBodies().flatMap(body => body.events).filter((e: MetricsData) => e.event === 'block');
+            expect(blocks).toHaveLength(1);
+        });
+
         it('ignores an unknown event kind and says so', () => {
             new WebhookNotifier({ enabled: true, url: HOOK_URL, events: ['block', 'info' as any] }, '1.0.0', log);
 

@@ -91,7 +91,11 @@ export class WebhookNotifier {
     private readonly repeatMs: number;
     private readonly secret: string | null = null;
     private readonly events = new Set<'block' | 'warn'>(['block']);
-    private readonly recent = new LRUCache<string, number>(5000);
+    /** When each event was last sent. Warnings have their own cache, so many of them cannot evict blocks. */
+    private readonly recent = {
+        block: new LRUCache<string, number>(5000),
+        warn: new LRUCache<string, number>(5000),
+    };
     private queue: QueuedEvent[] = [];
     private dropped = 0;
     private timer: NodeJS.Timeout | null = null;
@@ -178,17 +182,19 @@ export class WebhookNotifier {
      * interval: a blocked package is requested again on every install, the channel needs it once.
      */
     notify(event: MetricsData): void {
-        if (!this.enabled || !this.events.has(event.event === 'warn' ? 'warn' : 'block')) {
+        const kind = event.event === 'warn' ? 'warn' : 'block';
+        if (!this.enabled || !this.events.has(kind)) {
             return;
         }
 
         const versions = event.version ?? (Array.isArray(event.metadata?.versions) ? event.metadata.versions.join(',') : '');
         const key = `${event.event}|${event.packageName}|${versions}|${event.reason}|${event.dryRun ? 'dry' : ''}`;
         const now = Date.now();
-        if (this.repeatMs > 0 && now - (this.recent.get(key) ?? -Infinity) < this.repeatMs) {
+        const recent = this.recent[kind];
+        if (this.repeatMs > 0 && now - (recent.get(key) ?? -Infinity) < this.repeatMs) {
             return;
         }
-        this.recent.set(key, now);
+        recent.set(key, now);
 
         if (this.queue.length >= MAX_QUEUE_SIZE) {
             this.queue.shift();
@@ -235,7 +241,7 @@ export class WebhookNotifier {
                 await this.deliver(batch.map(item => item.event), dropped);
             } catch (error) {
                 // Forget the events, so the next occurrence is reported instead of being treated as a repeat.
-                batch.forEach(item => this.recent.delete(item.key));
+                batch.forEach(item => this.recent[item.event.event === 'warn' ? 'warn' : 'block'].delete(item.key));
                 const message = error instanceof Error ? error.message : String(error);
                 this.log.warn(`Webhook delivery to ${this.host} failed, ${batch.length} event(s) dropped: ${message}`);
             }

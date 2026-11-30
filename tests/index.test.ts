@@ -444,6 +444,26 @@ describe('SecurityFilterPlugin', () => {
             };
         }
 
+        it('should keep a too-new package and report a warning in warnOnly mode', async () => {
+            const plugin = new SecurityFilterPlugin({
+                mode: 'blacklist',
+                packageAge: { enabled: true, minPackageAgeDays: 30, warnOnly: true },
+            } as any, pluginOptions);
+            const warn = jest.spyOn((plugin as any).metrics, 'recordWarning');
+            pluginOptions.logger.warn.mockClear();
+            const pkg = makePkg('young-lib', { '1.0.0': 1 });
+            pkg.time.created = pkg.time['1.0.0'];
+
+            const result = await plugin.filter_metadata(pkg);
+            await plugin.filter_metadata(pkg);
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenCalledWith('young-lib', expect.stringContaining('Package is only 1 days old'));
+            expect(pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('AGE WARNING'))).toHaveLength(1);
+        });
+
         it('should filter out versions newer than minVersionAgeDays', async () => {
             const config = {
                 mode: 'blacklist',
@@ -586,6 +606,23 @@ describe('SecurityFilterPlugin', () => {
                 checkedAt: new Date().toISOString(),
             })));
         }
+
+        it('should keep vulnerable versions and report a warning when autoBlock is off', async () => {
+            const plugin = new SecurityFilterPlugin({
+                mode: 'blacklist',
+                cveCheck: { enabled: true, autoBlock: false, severity: ['high', 'critical'] },
+            } as any, pluginOptions);
+            stubCveChecker(plugin, ['1.0.0']);
+            const warn = jest.spyOn((plugin as any).metrics, 'recordWarning');
+
+            const result = await plugin.filter_metadata(makePkg('cve-warn-lib', ['1.0.0', '2.0.0']));
+            await plugin.filter_metadata(makePkg('cve-warn-lib', ['1.0.0', '2.0.0']));
+            plugin.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenCalledWith('cve-warn-lib', 'Package has 1 vulnerable version(s)', ['1.0.0']);
+        });
 
         it('should only remove the vulnerable version, keeping unaffected versions installable', async () => {
             const config = {
