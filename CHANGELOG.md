@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.7.0...v1.8.0) (2026-11-30)
+
+
+### Features
+
+* detect npm provenance downgrades ([#103](https://github.com/ponomarenko/verdaccio-security-filter/issues/103)) ([e3af063](https://github.com/ponomarenko/verdaccio-security-filter/commit/e3af0638e03772ce89b4303a7f031175300b112f))
+
 ## [1.7.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.6.1...v1.7.0) (2026-11-29)
 
 
