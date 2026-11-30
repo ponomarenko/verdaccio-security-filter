@@ -56,6 +56,14 @@ export interface WebhookConfig {
     repeatIntervalMinutes?: number;
 }
 
+export interface ProvenanceConfig {
+    enabled: boolean;
+    /** A version without provenance published after the first version with it (default block). */
+    onDowngrade?: 'allow' | 'warn' | 'block';
+    /** Packages that never published with provenance (default allow). */
+    onMissing?: 'allow' | 'warn' | 'block';
+}
+
 export interface PackageAgeConfig {
     enabled: boolean;
     minPackageAgeDays: number; // Minimum age in days for a package to be accepted
@@ -116,6 +124,7 @@ export interface SecurityConfig extends Config {
     logger?: LoggerConfig;
     metrics?: MetricsConfig;
     webhook?: WebhookConfig;
+    provenance?: ProvenanceConfig;
     packageAge?: PackageAgeConfig;
     authorFilter?: AuthorFilterConfig;
     typosquatting?: TyposquatConfig;
