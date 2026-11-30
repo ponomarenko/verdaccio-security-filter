@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.8.0...v1.9.0) (2026-11-30)
+
+
+### Features
+
+* sign webhook requests and send warn-only decisions ([#105](https://github.com/ponomarenko/verdaccio-security-filter/issues/105)) ([570bdc1](https://github.com/ponomarenko/verdaccio-security-filter/commit/570bdc1c8e062e4fb4611900390606a614015aa0))
+
 ## [1.8.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.7.0...v1.8.0) (2026-11-30)
 
 
