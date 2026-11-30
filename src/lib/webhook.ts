@@ -115,14 +115,18 @@ export class WebhookNotifier {
             this.log.warn(`Unknown webhook format "${config.format}", using "json"`);
         }
 
-        if (config.events) {
+        if (config.events !== undefined) {
             this.events.clear();
-            for (const kind of config.events) {
+            // `events: warn` in YAML is a string, not a list.
+            for (const kind of ([] as unknown[]).concat(config.events)) {
                 if (kind === 'block' || kind === 'warn') {
                     this.events.add(kind);
                 } else {
                     this.log.warn(`Unknown webhook event "${String(kind)}" ignored; use "block" or "warn"`);
                 }
+            }
+            if (this.events.size === 0) {
+                this.log.warn('webhook.events selects no events; nothing will be sent');
             }
         }
 
@@ -144,6 +148,10 @@ export class WebhookNotifier {
 
             for (const [name, value] of Object.entries(config.headers || {})) {
                 this.headers[name] = expandEnv(String(value), env);
+            }
+            // `secret:` without a value is null in YAML; sending unsigned requests instead would be a silent downgrade.
+            if ('secret' in config && !config.secret) {
+                throw new Error('webhook.secret is empty');
             }
             const secret = config.secret ? expandEnv(String(config.secret), env) : null;
 

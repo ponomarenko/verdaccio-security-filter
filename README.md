@@ -526,7 +526,7 @@ webhook:
 
 **Repeats.** A blocked package is requested again on every `npm install`. An event with the same package, version(s) and reason is therefore sent once per `repeatIntervalMinutes`; the metrics output still records every attempt.
 
-**Warnings.** With `events: [block, warn]`, every decision that is only logged is sent as an event with `"event": "warn"`: `warnOnly` of age, author, typosquatting and signatures, `onMissing: warn` of signatures and provenance, `onDowngrade: warn`, and CVEs found while `autoBlock` is off. Warnings go to the webhook only; the metrics output and its counters keep block events alone. `events: [warn]` sends warnings without blocks, for example to a separate channel.
+**Warnings.** With `events: [block, warn]`, every decision that is only logged is sent as an event with `"event": "warn"`: `warnOnly` of age, author, typosquatting and signatures, `onMissing: warn` of signatures and provenance, `onDowngrade: warn`, and CVEs found while `autoBlock` is off. Each kind of warning about a package is logged and sent at most once per 10 minutes, shared by both layers, and then once per `repeatIntervalMinutes` by the webhook. Warnings go to the webhook only; the metrics output and its counters keep block events alone. `events: [warn]` sends warnings without blocks, for example to a separate channel.
 
 <a id="webhook-signature"></a>**Signature.** With `secret` set (`${NAME}` works here too), every request carries two headers:
 

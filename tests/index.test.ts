@@ -526,6 +526,13 @@ describe('SecurityFilterPlugin', () => {
             expect(result.versions['2.0.0']).toBeDefined();
             expect(warn).toHaveBeenCalledTimes(1);
             expect(warn).toHaveBeenCalledWith('my-lib', 'Version too new', ['2.0.0']);
+
+            // The next request within the repeat window neither logs nor sends the warning again.
+            pluginOptions.logger.warn.mockClear();
+            await plugin.filter_metadata(makePkg('my-lib', { '1.0.0': 60, '2.0.0': 1 }));
+            plugin.destroy();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(pluginOptions.logger.warn.mock.calls.flat().join('\n')).not.toContain('VERSION AGE WARNING');
         });
 
         it('should not filter versions when minVersionAgeDays is not set', async () => {
@@ -869,6 +876,10 @@ describe('SecurityFilterPlugin', () => {
 
             expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
             expect(warn).toHaveBeenCalledWith(expect.any(String), expect.any(String), ['2.0.0']);
+
+            await plugin.filter_metadata(metadata({ '1.0.0': good, '2.0.0': evil }, '2.0.0'));
+            plugin.destroy();
+            expect(warn).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -1197,6 +1208,21 @@ describe('SecurityFilterPlugin', () => {
 
             const warnings = pluginOptions.logger.warn.mock.calls.flat().filter((m: any) => String(m).includes('TYPOSQUAT WARNING'));
             expect(warnings).toHaveLength(1);
+        });
+
+        it('should warn once across the middleware and the filter instance', async () => {
+            const config = { mode: 'blacklist', typosquatting: { ...typosquatting, warnOnly: true } } as any;
+            const filterInstance = new SecurityFilterPlugin(config, pluginOptions);
+            const middlewareInstance = new SecurityFilterPlugin({ ...config }, pluginOptions);
+            const filterWarn = jest.spyOn((filterInstance as any).metrics, 'recordWarning');
+            const middlewareWarn = jest.spyOn((middlewareInstance as any).metrics, 'recordWarning');
+
+            await middleware(middlewareInstance)({ method: 'GET', url: '/expres' } as any, response(), jest.fn());
+            await filterInstance.filter_metadata(metadata('expres'));
+            filterInstance.destroy();
+            middlewareInstance.destroy();
+
+            expect(filterWarn.mock.calls.length + middlewareWarn.mock.calls.length).toBe(1);
         });
 
         it('should only warn in warnOnly mode', async () => {

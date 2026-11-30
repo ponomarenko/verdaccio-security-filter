@@ -306,6 +306,13 @@ describe('WebhookNotifier', () => {
             expect(headersOf(0)).not.toHaveProperty('X-Webhook-Timestamp');
         });
 
+        it.each([['an empty string', ''], ['null', null]])('disables itself for a secret set to %s', (_name, secret) => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, secret: secret as any }, '1.0.0', log);
+
+            expect(notifier.enabled).toBe(false);
+            expect(log.error).toHaveBeenCalledWith('Webhook notifications are disabled: webhook.secret is empty');
+        });
+
         it('disables itself when the secret variable is not set, without logging the secret', () => {
             const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, secret: '${HOOK_SECRET}' }, '1.0.0', log, {});
 
@@ -333,6 +340,21 @@ describe('WebhookNotifier', () => {
             await notifier.flush();
 
             expect(sentBodies()[0].events.map((e: MetricsData) => e.event)).toEqual(['warn']);
+        });
+
+        it('accepts a single event kind written as a string', async () => {
+            const notifier = new WebhookNotifier({ enabled: true, url: HOOK_URL, events: 'warn' as any }, '1.0.0', log);
+            notifier.notify(warnEvent());
+            await notifier.flush();
+
+            expect(sentBodies()[0].events).toHaveLength(1);
+            expect(log.warn).not.toHaveBeenCalled();
+        });
+
+        it('says so when events selects nothing', () => {
+            new WebhookNotifier({ enabled: true, url: HOOK_URL, events: [] }, '1.0.0', log);
+
+            expect(log.warn).toHaveBeenCalledWith('webhook.events selects no events; nothing will be sent');
         });
 
         it('ignores an unknown event kind and says so', () => {
