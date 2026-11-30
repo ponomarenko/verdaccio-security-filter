@@ -642,10 +642,15 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 pkg = this._removeVersions(pkg, [...invalid, ...missing]);
             }
 
-            // 3c. Provenance attestations - versions that lost provenance are removed; a whitelist entry wins
+            // 3c. Provenance attestations - versions that lost provenance are removed. A whitelist entry is the
+            // escape hatch in blacklist mode; in whitelist mode every served package is listed, so all are checked.
             if (this.provenanceChecker.enabled
-                && !(this.config.whitelist && this.whitelistChecker.isWhitelisted(packageName).allowed)) {
-                const results = this.provenanceChecker.check(pkg);
+                && !(this.config.mode !== 'whitelist' && this.config.whitelist
+                    && this.whitelistChecker.isWhitelisted(packageName).allowed)) {
+                // Classify on the full packument: earlier steps may have removed the first attested version,
+                // which would move the baseline and let a downgrade through.
+                const remaining = new Set(Object.keys(pkg.versions || {}));
+                const results = this.provenanceChecker.check(packageInfo).filter(r => remaining.has(r.version));
 
                 const warned = results.filter(r => r.warn);
                 const now = Date.now();

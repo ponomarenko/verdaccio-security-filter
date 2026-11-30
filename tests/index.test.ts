@@ -1401,6 +1401,25 @@ describe('SecurityFilterPlugin', () => {
             expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
         });
 
+        it('should find a downgrade after an earlier step removed the first attested version', async () => {
+            const p = plugin({}, { blockedVersions: ['prov-cut@1.0.0'] });
+            const pkg = metadata('prov-cut', [['1.0.0', true, '2024-01-01'], ['1.1.0', false, '2024-02-01'], ['1.2.0', true, '2024-03-01']]);
+
+            const result: any = await p.filter_metadata(pkg);
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.2.0']);
+        });
+
+        it('should still check whitelisted packages in whitelist mode', async () => {
+            const p = plugin({}, { mode: 'whitelist', whitelist: { packages: ['prov-allowed'], patterns: [] } });
+
+            const result: any = await p.filter_metadata(downgraded('prov-allowed'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0']);
+        });
+
         it('should serve the package untouched in dry-run mode', async () => {
             const p = plugin({}, { dryRun: true });
             const pkg = downgraded('prov-dry');
