@@ -1401,6 +1401,15 @@ describe('SecurityFilterPlugin', () => {
             expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
         });
 
+        it('should keep a package matched by a whitelist pattern', async () => {
+            const p = plugin({}, { whitelist: { packages: [], patterns: ['^prov-pattern-'] } });
+
+            const result: any = await p.filter_metadata(downgraded('prov-pattern-lib'));
+            p.destroy();
+
+            expect(Object.keys(result.versions)).toEqual(['1.0.0', '2.0.0']);
+        });
+
         it('should find a downgrade after an earlier step removed the first attested version', async () => {
             const p = plugin({}, { blockedVersions: ['prov-cut@1.0.0'] });
             const pkg = metadata('prov-cut', [['1.0.0', true, '2024-01-01'], ['1.1.0', false, '2024-02-01'], ['1.2.0', true, '2024-03-01']]);

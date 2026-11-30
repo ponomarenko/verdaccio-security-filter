@@ -17,6 +17,7 @@ import { AddressInfo } from 'net';
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const START_VERDACCIO = "require('verdaccio').runServer(process.argv[1]).then(app => app.listen(Number(process.argv[2]), '127.0.0.1'))";
 const VERSIONS = ['1.0.0', '1.5.0', '2.0.0'];
+const PUBLISHED = { '1.0.0': '2020-01-01T00:00:00.000Z', '1.5.0': '2021-01-01T00:00:00.000Z', '2.0.0': '2022-01-01T00:00:00.000Z' };
 
 /** The uplink signs every version like npm; 1.5.0's integrity is altered after signing. */
 const SIGNING = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -62,14 +63,14 @@ function createUplink(): http.Server {
                 tarball: `${base}/${name}/-/${file}-${version}.tgz`,
                 shasum: 'da39a3ee5e6b4b0d3255bfef95601890afd80709',
                 ...signedDist(name, version),
-                // Published with provenance up to 1.5.0; 2.0.0 lost it.
-                ...(version === '2.0.0' ? {} : {
+                // 1.0.0 predates provenance, 1.5.0 was published with it, 2.0.0 lost it.
+                ...(version !== '1.5.0' ? {} : {
                     attestations: { url: `${base}/-/npm/v1/attestations/${name}@${version}`, provenance: { predicateType: 'https://slsa.dev/provenance/v1' } },
                 }),
             },
         }]));
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ name, 'dist-tags': { latest: '2.0.0' }, versions, time: {} }));
+        res.end(JSON.stringify({ name, 'dist-tags': { latest: '2.0.0' }, versions, time: PUBLISHED }));
     });
     return server;
 }
@@ -337,8 +338,8 @@ describe('plugin inside a running Verdaccio', () => {
 
     describe('provenance attestations', () => {
         it('keeps the uplink attestations through Verdaccio and removes the version without provenance', async () => {
-            // The uplink sends no publish times, so 2.0.0 counts as published after the first attested version.
-            // If Verdaccio dropped dist.attestations, every version would be "missing" and nothing removed.
+            // 1.0.0 is kept because it was published before 1.5.0, the first attested version; 2.0.0 is a downgrade.
+            // If Verdaccio dropped dist.attestations nothing would be removed; if it dropped time, 1.0.0 would go too.
             registry = await startRegistry({ mode: 'blacklist', provenance: { enabled: true } });
 
             expect(versionsOf(await registry.get('/demo-pkg'))).toEqual(['1.0.0', '1.5.0']);
