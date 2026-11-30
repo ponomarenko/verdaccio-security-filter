@@ -54,6 +54,10 @@ export interface WebhookConfig {
     timeoutMs?: number;
     /** The same event is sent at most once per this many minutes; 0 sends every occurrence. */
     repeatIntervalMinutes?: number;
+    /** Signs each request with HMAC-SHA256 (X-Webhook-Timestamp, X-Webhook-Signature). `${NAME}` is supported. */
+    secret?: string;
+    /** Which decisions are sent: 'block' (default) and/or 'warn' for warn-only decisions. */
+    events?: ('block' | 'warn')[];
 }
 
 export interface ProvenanceConfig {
@@ -165,7 +169,8 @@ export interface CVECheckResult {
 
 export interface MetricsData {
     timestamp: string;
-    event: 'block' | 'author_blocked';
+    /** 'warn' events are only sent to the webhook, never written to the metrics output. */
+    event: 'block' | 'author_blocked' | 'warn';
     packageName: string;
     /** A blocked version, or '*' for the whole package. Absent when metadata.versions lists removed versions. */
     version?: string;

@@ -121,6 +121,8 @@ middlewares:
     #   url: ${SECURITY_WEBHOOK_URL}
     #   format: slack           # json (default) or slack
     #   repeatIntervalMinutes: 60
+    #   secret: ${SECURITY_WEBHOOK_SECRET}   # HMAC-SHA256 signature for your own receiver
+    #   events: [block, warn]   # warn adds decisions that are only logged
 
 # Web UI settings
 web:

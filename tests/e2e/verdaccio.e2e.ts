@@ -375,7 +375,7 @@ describe('plugin inside a running Verdaccio', () => {
     });
 
     describe('webhook notifications', () => {
-        it('posts blocks decided by the middleware and by filter_metadata to the configured endpoint', async () => {
+        it('posts signed blocks and warnings decided by the middleware and by filter_metadata', async () => {
             const events: any[] = [];
             let onEvent = () => undefined as void;
             const receiver = http.createServer((req, res) => {
@@ -383,6 +383,9 @@ describe('plugin inside a running Verdaccio', () => {
                 req.on('data', chunk => (data += chunk));
                 req.on('end', () => {
                     expect(req.headers['x-token']).toBe('e2e');
+                    const timestamp = String(req.headers['x-webhook-timestamp']);
+                    const expected = crypto.createHmac('sha256', 'e2e-secret').update(`${timestamp}.${data}`).digest('hex');
+                    expect(req.headers['x-webhook-signature']).toBe(`sha256=${expected}`);
                     events.push(...JSON.parse(data).events);
                     res.end();
                     onEvent();
@@ -395,7 +398,14 @@ describe('plugin inside a running Verdaccio', () => {
                     mode: 'blacklist',
                     blockedPatterns: ['^evil-'],
                     licenses: { blocked: ['GPL-3.0'] },
-                    webhook: { enabled: true, url: `http://127.0.0.1:${receiverPort}/hook`, headers: { 'X-Token': 'e2e' } },
+                    provenance: { enabled: true, onDowngrade: 'warn' },
+                    webhook: {
+                        enabled: true,
+                        url: `http://127.0.0.1:${receiverPort}/hook`,
+                        headers: { 'X-Token': 'e2e' },
+                        secret: 'e2e-secret',
+                        events: ['block', 'warn'],
+                    },
                 });
 
                 expect((await registry.get('/evil-pkg')).status).toBe(403);
@@ -404,9 +414,9 @@ describe('plugin inside a running Verdaccio', () => {
 
                 // The two layers are separate plugin instances, each sends its own batch after a few seconds.
                 await new Promise<void>((resolve, reject) => {
-                    const timeout = setTimeout(() => reject(new Error(`got ${events.length} of 2 events`)), 15000);
+                    const timeout = setTimeout(() => reject(new Error(`got ${events.length} of 3 events`)), 15000);
                     onEvent = () => {
-                        if (events.length >= 2) {
+                        if (events.length >= 3) {
                             clearTimeout(timeout);
                             resolve();
                         }
@@ -414,8 +424,9 @@ describe('plugin inside a running Verdaccio', () => {
                     onEvent();
                 });
 
-                expect(events).toHaveLength(2);
+                expect(events).toHaveLength(3);
                 expect(events).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ event: 'warn', packageName: 'demo-pkg', reason: 'Provenance downgrade', metadata: { versions: ['2.0.0'] } }),
                     expect.objectContaining({ event: 'block', packageName: 'evil-pkg', version: '*', reason: 'Package name matches blocked pattern' }),
                     expect.objectContaining({ event: 'block', packageName: 'demo-pkg', reason: 'License not allowed', metadata: { versions: ['1.0.0'] } }),
                 ]));

@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { MetricsData, WebhookConfig } from '../types';
 import { CheckerLog } from './logger';
 import { LRUCache } from './lru-cache';
@@ -59,7 +60,9 @@ function describeTarget(event: MetricsData): string {
 /** Body for Slack incoming webhooks and the services that accept the same format. */
 export function formatSlackText(events: MetricsData[], dropped = 0): string {
     const lines = events.slice(0, SLACK_MAX_LINES).map(event => {
-        const action = event.dryRun ? '[DRY RUN] would block' : 'blocked';
+        const action = event.event === 'warn'
+            ? (event.dryRun ? '[DRY RUN] warning' : 'warning')
+            : (event.dryRun ? '[DRY RUN] would block' : 'blocked');
         return `• ${action} ${describeTarget(event)}: ${escapeSlack(event.reason)}`;
     });
 
@@ -86,7 +89,13 @@ export class WebhookNotifier {
     private readonly headers: Record<string, string> = {};
     private readonly timeoutMs: number;
     private readonly repeatMs: number;
-    private readonly recent = new LRUCache<string, number>(5000);
+    private readonly secret: string | null = null;
+    private readonly events = new Set<'block' | 'warn'>(['block']);
+    /** When each event was last sent. Warnings have their own cache, so many of them cannot evict blocks. */
+    private readonly recent = {
+        block: new LRUCache<string, number>(5000),
+        warn: new LRUCache<string, number>(5000),
+    };
     private queue: QueuedEvent[] = [];
     private dropped = 0;
     private timer: NodeJS.Timeout | null = null;
@@ -110,6 +119,21 @@ export class WebhookNotifier {
             this.log.warn(`Unknown webhook format "${config.format}", using "json"`);
         }
 
+        if (config.events !== undefined) {
+            this.events.clear();
+            // `events: warn` in YAML is a string, not a list.
+            for (const kind of ([] as unknown[]).concat(config.events)) {
+                if (kind === 'block' || kind === 'warn') {
+                    this.events.add(kind);
+                } else {
+                    this.log.warn(`Unknown webhook event "${String(kind)}" ignored; use "block" or "warn"`);
+                }
+            }
+            if (this.events.size === 0) {
+                this.log.warn('webhook.events selects no events; nothing will be sent');
+            }
+        }
+
         // The URL usually carries the secret, so messages name the option or the host, never the URL.
         try {
             if (!config.url) {
@@ -129,7 +153,13 @@ export class WebhookNotifier {
             for (const [name, value] of Object.entries(config.headers || {})) {
                 this.headers[name] = expandEnv(String(value), env);
             }
+            // `secret:` without a value is null in YAML; sending unsigned requests instead would be a silent downgrade.
+            if ('secret' in config && !config.secret) {
+                throw new Error('webhook.secret is empty');
+            }
+            const secret = config.secret ? expandEnv(String(config.secret), env) : null;
 
+            this.secret = secret;
             this.url = url.toString();
             this.host = url.host;
         } catch (error) {
@@ -152,17 +182,19 @@ export class WebhookNotifier {
      * interval: a blocked package is requested again on every install, the channel needs it once.
      */
     notify(event: MetricsData): void {
-        if (!this.enabled) {
+        const kind = event.event === 'warn' ? 'warn' : 'block';
+        if (!this.enabled || !this.events.has(kind)) {
             return;
         }
 
         const versions = event.version ?? (Array.isArray(event.metadata?.versions) ? event.metadata.versions.join(',') : '');
         const key = `${event.event}|${event.packageName}|${versions}|${event.reason}|${event.dryRun ? 'dry' : ''}`;
         const now = Date.now();
-        if (this.repeatMs > 0 && now - (this.recent.get(key) ?? -Infinity) < this.repeatMs) {
+        const recent = this.recent[kind];
+        if (this.repeatMs > 0 && now - (recent.get(key) ?? -Infinity) < this.repeatMs) {
             return;
         }
-        this.recent.set(key, now);
+        recent.set(key, now);
 
         if (this.queue.length >= MAX_QUEUE_SIZE) {
             this.queue.shift();
@@ -209,11 +241,21 @@ export class WebhookNotifier {
                 await this.deliver(batch.map(item => item.event), dropped);
             } catch (error) {
                 // Forget the events, so the next occurrence is reported instead of being treated as a repeat.
-                batch.forEach(item => this.recent.delete(item.key));
+                batch.forEach(item => this.recent[item.event.event === 'warn' ? 'warn' : 'block'].delete(item.key));
                 const message = error instanceof Error ? error.message : String(error);
                 this.log.warn(`Webhook delivery to ${this.host} failed, ${batch.length} event(s) dropped: ${message}`);
             }
         }
+    }
+
+    /** Signed afresh for every attempt, so a retry carries a current timestamp. */
+    private signatureHeaders(body: string): Record<string, string> {
+        if (!this.secret) {
+            return {};
+        }
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const signature = crypto.createHmac('sha256', this.secret).update(`${timestamp}.${body}`).digest('hex');
+        return { 'X-Webhook-Timestamp': timestamp, 'X-Webhook-Signature': `sha256=${signature}` };
     }
 
     private async deliver(events: MetricsData[], dropped: number): Promise<void> {
@@ -236,6 +278,7 @@ export class WebhookNotifier {
                         'Content-Type': 'application/json',
                         'User-Agent': `verdaccio-security-filter/${this.pluginVersion}`,
                         ...this.headers,
+                        ...this.signatureHeaders(body),
                     },
                     body,
                     signal: AbortSignal.timeout(this.timeoutMs),

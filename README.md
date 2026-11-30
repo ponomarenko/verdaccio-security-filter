@@ -61,7 +61,7 @@ This plugin implements **two independent security layers** for complete protecti
 #### 📊 Monitoring & Observability
 - **Enhanced Logging** - Configurable log levels (`debug`, `info`, `warn`, `error`)
 - **Metrics Collection** - Track security events (blocks with their reason, author blocks)
-- **Webhook Notifications** - POST block events to any HTTP endpoint or a Slack-compatible incoming webhook
+- **Webhook Notifications** - POST block and optionally warn-only events to any HTTP endpoint or a Slack-compatible incoming webhook, signed with HMAC-SHA256 on request
 - **Security Audit Trail** - Detailed logging of all security decisions
 - **Customizable Output** - Log to stdout or file in JSON format
 
@@ -118,7 +118,7 @@ These wait for a concrete request:
 - [x] **Registry signature verification** - `signatures`: npm registry signatures (ECDSA)
 - [x] **Provenance attestations** - `provenance`: presence and downgrade detection
 - [x] **Typosquatting detection** - `typosquatting`: names within a small edit distance of popular packages
-- [x] **Webhook notifications** - `webhook`: block events as JSON or as a Slack message
+- [x] **Webhook notifications** - `webhook`: block and warn events as JSON or as a Slack message, optional HMAC signature
 
 #### Not planned
 - **Rate limiting** and **multi-registry fallback** - Verdaccio already provides both (`rateLimit`, uplinks)
@@ -492,7 +492,7 @@ The license check runs when `licenses.allowed` or `licenses.blocked` is not empt
 
 ### Webhook Options
 
-Sends every block event to an HTTP endpoint. It does not depend on `metrics.enabled`.
+Sends every block event, and on request every warn-only decision, to an HTTP endpoint. It does not depend on `metrics.enabled`.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -502,6 +502,8 @@ Sends every block event to an HTTP endpoint. It does not depend on `metrics.enab
 | `webhook.headers` | `object` | `{}` | Extra request headers, for example `Authorization` |
 | `webhook.timeoutMs` | `number` | `5000` | Timeout of one delivery attempt |
 | `webhook.repeatIntervalMinutes` | `number` | `60` | The same event is sent at most once per interval; `0` sends every occurrence |
+| `webhook.secret` | `string` | - | Signs every request with HMAC-SHA256, see [Signature](#webhook-signature) |
+| `webhook.events` | `('block' \| 'warn')[]` | `['block']` | `warn` adds the decisions that are only logged: warn-only modes, unsigned versions, provenance warnings, CVEs with `autoBlock` off |
 
 ```yaml
 webhook:
@@ -524,6 +526,29 @@ webhook:
 
 **Repeats.** A blocked package is requested again on every `npm install`. An event with the same package, version(s) and reason is therefore sent once per `repeatIntervalMinutes`; the metrics output still records every attempt.
 
+**Warnings.** With `events: [block, warn]`, every decision that is only logged is sent as an event with `"event": "warn"`: `warnOnly` of age, author, typosquatting and signatures, `onMissing: warn` of signatures and provenance, `onDowngrade: warn`, and CVEs found while `autoBlock` is off. Each kind of warning about a package is logged and sent at most once per 10 minutes, shared by both layers, and then once per `repeatIntervalMinutes` by the webhook. Warnings go to the webhook only; the metrics output and its counters keep block events alone. `events: [warn]` sends warnings without blocks, for example to a separate channel.
+
+<a id="webhook-signature"></a>**Signature.** With `secret` set (`${NAME}` works here too), every request carries two headers:
+
+- `X-Webhook-Timestamp`: Unix time in seconds when the request was sent
+- `X-Webhook-Signature`: `sha256=` and the hex HMAC-SHA256 of `<timestamp>.<raw body>` with the secret
+
+Every attempt, retries included, is signed afresh. The receiver recomputes the HMAC over the raw body, compares in constant time and rejects old timestamps, so a captured request cannot be replayed later:
+
+```js
+const crypto = require('crypto');
+
+function verify(rawBody, headers, secret, toleranceSeconds = 300) {
+    const timestamp = headers['x-webhook-timestamp'];
+    const received = Buffer.from(String(headers['x-webhook-signature'] || ''));
+    const expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex'));
+    const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= toleranceSeconds;
+    return fresh && received.length === expected.length && crypto.timingSafeEqual(received, expected);
+}
+```
+
+Slack incoming webhooks ignore the headers; signing matters for your own receivers.
+
 **With both layers configured**, put `webhook` in the `filters` and the `middlewares` block, like the rest of the configuration: name, scope and tarball blocks are reported by the middleware, removed versions by the filter.
 
 The `json` body. Each entry of `events` has the fields described in [Metrics & Monitoring](#-metrics--monitoring):
@@ -540,6 +565,13 @@ The `json` body. Each entry of `events` has the fields described in [Metrics & M
       "packageName": "evil-pkg",
       "version": "*",
       "reason": "Package name matches blocked pattern"
+    },
+    {
+      "timestamp": "2026-01-15T10:30:02.000Z",
+      "event": "warn",
+      "packageName": "left-pad",
+      "reason": "Missing provenance",
+      "metadata": { "versions": ["1.0.0", "1.1.0"] }
     }
   ]
 }
@@ -551,7 +583,7 @@ The `slack` body:
 
 ```json
 {
-  "text": "*Verdaccio security filter*: 2 event(s)\n• blocked `evil-pkg`: Package name matches blocked pattern\n• blocked `lodash` (2 version(s): 4.17.19, 4.17.20): Package has 2 vulnerable version(s)"
+  "text": "*Verdaccio security filter*: 3 event(s)\n• blocked `evil-pkg`: Package name matches blocked pattern\n• blocked `lodash` (2 version(s): 4.17.19, 4.17.20): Package has 2 vulnerable version(s)\n• warning `left-pad` (2 version(s): 1.0.0, 1.1.0): Missing provenance"
 }
 ```
 
