@@ -14,6 +14,7 @@ import { PackageAgeChecker } from './lib/package-age-checker';
 import { AuthorChecker } from './lib/author-checker';
 import { TyposquatChecker, TyposquatResult } from './lib/typosquat-checker';
 import { SignatureChecker } from './lib/signature-checker';
+import { ProvenanceChecker, ProvenanceResult } from './lib/provenance-checker';
 import { LRUCache } from './lib/lru-cache';
 import { WebhookNotifier } from './lib/webhook';
 
@@ -62,7 +63,9 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     private readonly authorChecker: AuthorChecker;
     private readonly typosquatChecker: TyposquatChecker;
     private readonly signatureChecker: SignatureChecker;
+    private readonly provenanceChecker: ProvenanceChecker;
     private readonly unsignedWarnedAt = new LRUCache<string, number>(5000);
+    private readonly provenanceWarnedAt = new LRUCache<string, number>(5000);
     // One install hits the same name from the middleware, filter_metadata and every tarball.
     private readonly typosquatWarnedAt = new LRUCache<string, number>(5000);
 
@@ -99,6 +102,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         this.authorChecker = new AuthorChecker(this.config.authorFilter);
         this.typosquatChecker = new TyposquatChecker(this.config.typosquatting);
         this.signatureChecker = new SignatureChecker(this.config.signatures);
+        this.provenanceChecker = new ProvenanceChecker(this.config.provenance);
 
         // Security rules configuration
         this.securityRules = {
@@ -209,6 +213,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         if (this.config.authorFilter?.enabled) features.push('author-filtering');
         if (this.config.typosquatting?.enabled) features.push('typosquat-detection');
         if (this.config.signatures?.enabled) features.push('registry-signatures');
+        if (this.config.provenance?.enabled) features.push('provenance');
         if (this.securityRules.versionRangeRules.length > 0) features.push('version-range-rules');
         if (this.securityRules.blockedPatterns.length > 0) features.push('pattern-blocking');
         if (this.securityRules.blockedVersions.length > 0) features.push('version-blocking');
@@ -637,6 +642,39 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 pkg = this._removeVersions(pkg, [...invalid, ...missing]);
             }
 
+            // 3c. Provenance attestations - versions that lost provenance are removed; a whitelist entry wins
+            if (this.provenanceChecker.enabled
+                && !(this.config.whitelist && this.whitelistChecker.isWhitelisted(packageName).allowed)) {
+                const results = this.provenanceChecker.check(pkg);
+
+                const warned = results.filter(r => r.warn);
+                const now = Date.now();
+                if (warned.length > 0 && now - (this.provenanceWarnedAt.get(packageName) ?? -Infinity) >= WARN_REPEAT_MS) {
+                    this.provenanceWarnedAt.set(packageName, now);
+                    this.logger.warn(`[filter_metadata] PROVENANCE WARNING: ${packageName}: ${warned.length} version(s) - ${warned[0].reason}`);
+                }
+
+                const rejected = results.filter(r => !r.allowed);
+                if (results.length > 0 && rejected.length === results.length) {
+                    const reason = rejected[0].reason || 'Provenance check failed';
+                    this.logger.warn(`[filter_metadata] PROVENANCE BLOCKED: ${packageName} - ${reason}`);
+                    this.metrics.recordBlock(packageName, '*', reason);
+
+                    return this._blockedPackage(pkg, reason);
+                }
+
+                const byReason = new Map<string, string[]>();
+                rejected.forEach((r: ProvenanceResult) => {
+                    const reason = r.reason || 'Provenance check failed';
+                    byReason.set(reason, [...(byReason.get(reason) ?? []), r.version]);
+                });
+                for (const [reason, versions] of byReason) {
+                    this.logger.warn(`[filter_metadata] PROVENANCE FILTERED: ${packageName}: ${versions.join(', ')} - ${reason}`);
+                    this.metrics.recordFiltered(packageName, versions, reason);
+                }
+                pkg = this._removeVersions(pkg, rejected.map(r => r.version));
+            }
+
             // 4. Package Age Check
             if (this.config.packageAge?.enabled) {
                 // 4a. Check overall package age (minPackageAgeDays)
@@ -856,5 +894,6 @@ export { PackageAgeChecker } from './lib/package-age-checker';
 export { AuthorChecker } from './lib/author-checker';
 export { TyposquatChecker } from './lib/typosquat-checker';
 export { SignatureChecker } from './lib/signature-checker';
+export { ProvenanceChecker } from './lib/provenance-checker';
 
 export * from './types';
