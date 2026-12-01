@@ -33,6 +33,13 @@ const filterBlocks = new LRUCache<string, { security: Record<string, any>; at: n
  */
 const warnedAt = new LRUCache<string, number>(10000);
 const WARN_REPEAT_MS = 10 * 60 * 1000;
+/** How long a decision about a package's removed versions is trusted for tarball requests. */
+const TARBALL_DECISION_MS = 5 * 60 * 1000;
+/**
+ * Versions filter_metadata removed, per package. The middleware refuses their tarballs: a client with a
+ * lockfile downloads the pinned tarball without asking for the metadata.
+ */
+const removedVersions = new LRUCache<string, { versions: Set<string>; at: number }>(5000);
 
 /** Body of every 403 the plugin sends. npm prints `error`, so the reason has to be in it. */
 function forbiddenBody(packageName: string, reason: string, extra: Record<string, any> = {}): Record<string, any> {
@@ -281,7 +288,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      * Intercepts both metadata and tarball requests
      */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    public register_middlewares(app: Application, _auth: IBasicAuth<SecurityConfig>, _storage: IStorageManager<SecurityConfig>): void {
+    public register_middlewares(app: Application, _auth: IBasicAuth<SecurityConfig>, storage: IStorageManager<SecurityConfig>): void {
         this.logger.info('[Middleware] Registering security filter middleware');
         this.logger.info(`[Middleware] Config mode: ${this.config.mode || 'NOT SET'}`);
 
@@ -343,6 +350,16 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
                         // Return 403 Forbidden with detailed error
                         res.status(403).json(forbiddenBody(packageName, blockResult.reason, { version: version || 'all versions' }));
+                        return;
+                    }
+
+                    const removedReason = version && !this.config.dryRun
+                        ? await this._removedByFilter(packageName, version, storage, req)
+                        : null;
+                    if (removedReason) {
+                        this.logger.warn(`[Middleware] [X] BLOCKED TARBALL: ${packageName}@${version} - ${removedReason}`);
+                        this.metrics.recordBlock(packageName, version!, removedReason);
+                        res.status(403).json(forbiddenBody(packageName, removedReason, { version }));
                         return;
                     }
 
@@ -490,6 +507,12 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         const filtered = await this._filterMetadata(packageInfo);
 
         if (!this.config.dryRun) {
+            const left = filtered.versions || {};
+            removedVersions.set(packageInfo.name, {
+                versions: new Set(Object.keys(packageInfo.versions || {}).filter(version => !(version in left))),
+                at: Date.now(),
+            });
+
             const security = (filtered as any).security;
             if (security?.blocked) {
                 // Verdaccio drops `security` from the response; hand it to the middleware instead.
@@ -791,6 +814,71 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     }
 
     /**
+     * Why a tarball must be refused because filter_metadata removed its version, or null. Without a recent
+     * decision the metadata is loaded once through Verdaccio's storage, which runs filter_metadata.
+     */
+    private async _removedByFilter(packageName: string, version: string, storage: unknown, req: Request): Promise<string | null> {
+        let decision = removedVersions.get(packageName);
+        if (!decision || Date.now() - decision.at >= TARBALL_DECISION_MS) {
+            try {
+                await this._loadMetadata(packageName, storage, req);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.logger.warn(`[Middleware] Cannot check removed versions of ${packageName}: ${message}`);
+                return this.config.errorHandling?.onFilterError === 'fail-closed'
+                    ? 'Package metadata could not be checked (fail-closed mode)'
+                    : null;
+            }
+
+            decision = removedVersions.get(packageName);
+            if (!decision || Date.now() - decision.at >= TARBALL_DECISION_MS) {
+                // No filter ran (middleware-only setup): remember that, so the next tarball does not load again.
+                removedVersions.set(packageName, { versions: new Set(), at: Date.now() });
+                return null;
+            }
+        }
+
+        if (!decision.versions.has(version)) {
+            return null;
+        }
+        return filterBlocks.get(packageName)?.security?.reason || `Version ${version} was removed by the security filter`;
+    }
+
+    /** Ask Verdaccio for the package metadata; its filters, including this plugin's, run on the way. */
+    private async _loadMetadata(packageName: string, storage: unknown, req: Request): Promise<void> {
+        const store = storage as {
+            getPackageByOptions?: (options: Record<string, unknown>) => Promise<unknown>;
+            getPackage?: (options: Record<string, unknown>) => unknown;
+        } | undefined;
+
+        if (typeof store?.getPackageByOptions === 'function') {
+            // Verdaccio 7 (@verdaccio/store)
+            await store.getPackageByOptions({
+                name: packageName,
+                uplinksLook: true,
+                requestOptions: {
+                    host: req.hostname,
+                    protocol: req.protocol,
+                    headers: req.headers,
+                    remoteAddress: req.socket?.remoteAddress,
+                },
+            });
+        } else if (typeof store?.getPackage === 'function') {
+            // Verdaccio 5-6: callback API
+            const getPackage = store.getPackage.bind(store);
+            await new Promise<void>((resolve, reject) => {
+                getPackage({
+                    name: packageName,
+                    uplinksLook: true,
+                    req,
+                    callback: (error: unknown) => (error ? reject(error) : resolve()),
+                });
+            });
+        }
+        // Another storage API: nothing to load; the tarball is served as before.
+    }
+
+    /**
      * True when a warning of this kind about the package was not reported within WARN_REPEAT_MS;
      * marks it as reported. Logs and webhook events go through here, so neither floods on every request.
      */
@@ -902,6 +990,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      */
     destroy(): void {
         warnedAt.clear();
+        removedVersions.clear();
         this.logger.info('[Cleanup] Shutting down security filter plugin');
 
         try {

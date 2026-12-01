@@ -352,6 +352,15 @@ describe('plugin inside a running Verdaccio', () => {
 
             expect(versionsOf(await registry.get('/demo-pkg'))).toEqual(['1.5.0', '2.0.0']);
         });
+
+        it('refuses the tarball of a removed version requested without metadata, as npm ci does', async () => {
+            registry = await startRegistry({ mode: 'blacklist', licenses: { blocked: ['GPL-3.0'] } });
+
+            const removed = await registry.get('/demo-pkg/-/demo-pkg-1.0.0.tgz');
+            expect(removed.status).toBe(403);
+            expect(removed.body.error).toContain('Version 1.0.0 was removed by the security filter');
+            expect((await registry.get('/demo-pkg/-/demo-pkg-2.0.0.tgz')).status).toBe(200);
+        });
     });
 
     describe('dry-run mode', () => {

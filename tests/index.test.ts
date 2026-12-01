@@ -993,6 +993,137 @@ describe('SecurityFilterPlugin', () => {
         });
     });
 
+    describe('tarballs of versions removed by filter_metadata', () => {
+        const licenses = { allowed: ['MIT'], blocked: [], requireLicense: true };
+        const config = { mode: 'blacklist', licenses } as any;
+        const packument = (name: string): any => ({
+            name,
+            versions: {
+                '1.0.0': { name, version: '1.0.0', license: 'GPL-3.0' },
+                '2.0.0': { name, version: '2.0.0', license: 'MIT' },
+            },
+            'dist-tags': { latest: '2.0.0' },
+        });
+        const request = (name: string, version: string): any => ({
+            method: 'GET', url: `/${name}/-/${name}-${version}.tgz`, headers: { authorization: 'Bearer t' },
+            hostname: 'registry.local', protocol: 'http', socket: { remoteAddress: '127.0.0.1' },
+        });
+        const response = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis(), send: jest.fn() }) as any;
+
+        /** A middleware instance and a filter instance, as Verdaccio creates them. */
+        function setup(storage: any = {}, extra: Record<string, any> = {}) {
+            const filter = new SecurityFilterPlugin({ ...config, ...extra }, pluginOptions);
+            const mw = new SecurityFilterPlugin({ ...config, ...extra }, pluginOptions);
+            let fn: any;
+            mw.register_middlewares({ use: (f: any) => { fn = f; } } as any, {} as any, storage);
+            const get = async (name: string, version: string) => {
+                const res = response();
+                const next = jest.fn();
+                await fn(request(name, version), res, next);
+                return { res, next };
+            };
+            const destroy = () => { filter.destroy(); mw.destroy(); };
+            return { filter, mw, get, destroy };
+        }
+
+        it('should refuse the tarball of a version removed by an earlier metadata request', async () => {
+            const { filter, get, destroy } = setup();
+            await filter.filter_metadata(packument('removed-lib'));
+
+            const removed = await get('removed-lib', '1.0.0');
+            const kept = await get('removed-lib', '2.0.0');
+            destroy();
+
+            expect(removed.res.status).toHaveBeenCalledWith(403);
+            expect(removed.res.json).toHaveBeenCalledWith(expect.objectContaining({
+                error: expect.stringContaining('Version 1.0.0 was removed by the security filter'),
+            }));
+            expect(removed.next).not.toHaveBeenCalled();
+            expect(kept.next).toHaveBeenCalled();
+        });
+
+        it('should load the metadata through Verdaccio 7 storage once when no decision is cached', async () => {
+            let filter: SecurityFilterPlugin;
+            const storage = { getPackageByOptions: jest.fn(async ({ name }: any) => filter.filter_metadata(packument(name))) };
+            const env = setup(storage);
+            filter = env.filter;
+
+            const first = await env.get('lockfile-lib', '1.0.0');
+            const second = await env.get('lockfile-lib', '2.0.0');
+            env.destroy();
+
+            expect(first.res.status).toHaveBeenCalledWith(403);
+            expect(second.next).toHaveBeenCalled();
+            expect(storage.getPackageByOptions).toHaveBeenCalledTimes(1);
+            expect(storage.getPackageByOptions).toHaveBeenCalledWith(expect.objectContaining({
+                name: 'lockfile-lib',
+                uplinksLook: true,
+                requestOptions: expect.objectContaining({ host: 'registry.local', headers: { authorization: 'Bearer t' } }),
+            }));
+        });
+
+        it('should load the metadata through the Verdaccio 5-6 storage API', async () => {
+            let filter: SecurityFilterPlugin;
+            const storage = {
+                getPackage: jest.fn(({ name, callback }: any) => {
+                    filter.filter_metadata(packument(name)).then(result => callback(null, result), callback);
+                }),
+            };
+            const env = setup(storage);
+            filter = env.filter;
+
+            const { res } = await env.get('legacy-lib', '1.0.0');
+            env.destroy();
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(storage.getPackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'legacy-lib', uplinksLook: true }));
+        });
+
+        it('should load only once per window when no filter is configured', async () => {
+            const storage = { getPackageByOptions: jest.fn(async ({ name }: any) => packument(name)) };
+            const { get, destroy } = setup(storage);
+
+            const first = await get('middleware-only-lib', '1.0.0');
+            const second = await get('middleware-only-lib', '1.0.0');
+            destroy();
+
+            expect(first.next).toHaveBeenCalled();
+            expect(second.next).toHaveBeenCalled();
+            expect(storage.getPackageByOptions).toHaveBeenCalledTimes(1);
+        });
+
+        it('should serve the tarball when the metadata cannot be loaded', async () => {
+            const storage = { getPackageByOptions: jest.fn().mockRejectedValue(new Error('uplink down')) };
+            const { get, destroy } = setup(storage);
+
+            const { next } = await get('offline-lib', '1.0.0');
+            destroy();
+
+            expect(next).toHaveBeenCalled();
+        });
+
+        it('should refuse the tarball when the metadata cannot be loaded and onFilterError is fail-closed', async () => {
+            const storage = { getPackageByOptions: jest.fn().mockRejectedValue(new Error('uplink down')) };
+            const { get, destroy } = setup(storage, { errorHandling: { onFilterError: 'fail-closed' } });
+
+            const { res, next } = await get('offline-closed-lib', '1.0.0');
+            destroy();
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(next).not.toHaveBeenCalled();
+        });
+
+        it('should serve every tarball in dry-run mode', async () => {
+            const { filter, get, destroy } = setup({}, { dryRun: true });
+            await filter.filter_metadata(packument('dry-tarball-lib'));
+
+            const { next } = await get('dry-tarball-lib', '1.0.0');
+            destroy();
+
+            expect(next).toHaveBeenCalled();
+        });
+    });
+
     describe('block reason for packages blocked in filter_metadata', () => {
         const licenses = { allowed: ['MIT'], blocked: [], requireLicense: true };
         const gplOnly = (name: string): any => ({
