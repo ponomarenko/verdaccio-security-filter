@@ -33,3 +33,13 @@ of blocked versions, even if a client has stale metadata or a lockfile").
 - Load failure: log a warning; 403 only with `onFilterError: fail-closed`. Unsupported storage API: allow.
 - Dry-run: no check.
 - Docs: README layer 2, remove "tarball requests are not checked" notes for version checks.
+
+## After the final review
+- The decision also records the versions the filter saw; a version outside them (published after the decision)
+  triggers a reload, at most once per 30 s per name and version.
+- Parallel loads for one package share one promise; a failed load is not retried for 30 s.
+- The metadata is loaded only after Verdaccio's `allow_access` agrees; otherwise the request goes to
+  Verdaccio's route, which answers 401/403 itself.
+- `filterBlocks` is cleared when a package is no longer blocked, so its old reason is not reused.
+- Not done: skipping loads in middleware-only setups. The middleware cannot tell such a setup from a filter
+  instance that has not run yet, and skipping would reopen the hole on a fresh start.

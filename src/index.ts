@@ -35,11 +35,27 @@ const warnedAt = new LRUCache<string, number>(10000);
 const WARN_REPEAT_MS = 10 * 60 * 1000;
 /** How long a decision about a package's removed versions is trusted for tarball requests. */
 const TARBALL_DECISION_MS = 5 * 60 * 1000;
+/** A failed load, or a reload for a version the decision did not know, is not repeated within this window. */
+const RETRY_LOAD_MS = 30 * 1000;
+
+interface TarballDecision {
+    /** Versions filter_metadata saw; a version outside this set was published after the decision. */
+    seen: Set<string>;
+    removed: Set<string>;
+    /** False for the placeholder stored when loading the metadata ran no filter (middleware-only setup). */
+    filtered: boolean;
+    at: number;
+}
+
 /**
- * Versions filter_metadata removed, per package. The middleware refuses their tarballs: a client with a
- * lockfile downloads the pinned tarball without asking for the metadata.
+ * What filter_metadata decided per package. The middleware refuses tarballs of removed versions: a client with
+ * a lockfile downloads the pinned tarball without asking for the metadata.
  */
-const removedVersions = new LRUCache<string, { versions: Set<string>; at: number }>(5000);
+const tarballDecisions = new LRUCache<string, TarballDecision>(5000);
+/** Metadata loads in flight, so parallel tarball requests for one package load it once. */
+const metadataLoads = new Map<string, Promise<void>>();
+/** Last load attempt per "<name>" (no decision) or "<name>@<version>" (version unknown to the decision). */
+const loadAttempts = new LRUCache<string, { at: number; failed: boolean }>(10000);
 
 /** Body of every 403 the plugin sends. npm prints `error`, so the reason has to be in it. */
 function forbiddenBody(packageName: string, reason: string, extra: Record<string, any> = {}): Record<string, any> {
@@ -287,7 +303,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      * Register Express middleware to intercept package requests
      * Intercepts both metadata and tarball requests
      */
-    public register_middlewares(app: Application, _auth: IBasicAuth<SecurityConfig>, storage: IStorageManager<SecurityConfig>): void {
+    public register_middlewares(app: Application, auth: IBasicAuth<SecurityConfig>, storage: IStorageManager<SecurityConfig>): void {
         this.logger.info('[Middleware] Registering security filter middleware');
         this.logger.info(`[Middleware] Config mode: ${this.config.mode || 'NOT SET'}`);
 
@@ -353,7 +369,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     }
 
                     const removedReason = version && !this.config.dryRun
-                        ? await this._removedByFilter(packageName, version, storage, req)
+                        ? await this._removedByFilter(packageName, version, storage, auth, req)
                         : null;
                     if (removedReason) {
                         this.logger.warn(`[Middleware] [X] BLOCKED TARBALL: ${packageName}@${version} - ${removedReason}`);
@@ -507,8 +523,11 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
         if (!this.config.dryRun) {
             const left = filtered.versions || {};
-            removedVersions.set(packageInfo.name, {
-                versions: new Set(Object.keys(packageInfo.versions || {}).filter(version => !(version in left))),
+            const seen = Object.keys(packageInfo.versions || {});
+            tarballDecisions.set(packageInfo.name, {
+                seen: new Set(seen),
+                removed: new Set(seen.filter(version => !(version in left))),
+                filtered: true,
                 at: Date.now(),
             });
 
@@ -516,6 +535,9 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             if (security?.blocked) {
                 // Verdaccio drops `security` from the response; hand it to the middleware instead.
                 filterBlocks.set(packageInfo.name, { security, at: Date.now() });
+            } else {
+                // The package is no longer blocked as a whole: its old reason must not explain a removed version.
+                filterBlocks.delete(packageInfo.name);
             }
             return filtered;
         }
@@ -814,33 +836,88 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
     /**
      * Why a tarball must be refused because filter_metadata removed its version, or null. Without a recent
-     * decision the metadata is loaded once through Verdaccio's storage, which runs filter_metadata.
+     * decision that knows the version, the metadata is loaded through Verdaccio's storage, which runs
+     * filter_metadata. Only for clients allowed to read the package, so an anonymous request cannot make
+     * the registry call its uplink.
      */
-    private async _removedByFilter(packageName: string, version: string, storage: unknown, req: Request): Promise<string | null> {
-        let decision = removedVersions.get(packageName);
-        if (!decision || Date.now() - decision.at >= TARBALL_DECISION_MS) {
-            try {
-                await this._loadMetadata(packageName, storage, req);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                this.logger.warn(`[Middleware] Cannot check removed versions of ${packageName}: ${message}`);
-                return this.config.errorHandling?.onFilterError === 'fail-closed'
-                    ? 'Package metadata could not be checked (fail-closed mode)'
-                    : null;
+    private async _removedByFilter(
+        packageName: string,
+        version: string,
+        storage: unknown,
+        auth: unknown,
+        req: Request,
+    ): Promise<string | null> {
+        const isFresh = (d?: TarballDecision): d is TarballDecision => !!d && Date.now() - d.at < TARBALL_DECISION_MS;
+        let decision = tarballDecisions.get(packageName);
+
+        if (!isFresh(decision) || (decision.filtered && !decision.seen.has(version))) {
+            const attemptKey = isFresh(decision) ? `${packageName}@${version}` : packageName;
+            const attempt = loadAttempts.get(attemptKey);
+
+            if (attempt && Date.now() - attempt.at < RETRY_LOAD_MS) {
+                if (attempt.failed) {
+                    return this._unchecked();
+                }
+                // Loaded a moment ago and the version was still unknown: decide with what is there.
+            } else {
+                if (!(await this._canAccess(packageName, version, auth, req))) {
+                    return null; // Verdaccio's own route answers 401/403
+                }
+
+                try {
+                    await this._loadMetadataOnce(packageName, storage, req);
+                    loadAttempts.set(attemptKey, { at: Date.now(), failed: false });
+                } catch (error) {
+                    loadAttempts.set(attemptKey, { at: Date.now(), failed: true });
+                    if (this._warnDue('tarball-check', packageName)) {
+                        const message = error instanceof Error ? error.message : String(error);
+                        this.logger.warn(`[Middleware] Cannot check removed versions of ${packageName}: ${message}`);
+                    }
+                    return this._unchecked();
+                }
             }
 
-            decision = removedVersions.get(packageName);
-            if (!decision || Date.now() - decision.at >= TARBALL_DECISION_MS) {
+            decision = tarballDecisions.get(packageName);
+            if (!isFresh(decision)) {
                 // No filter ran (middleware-only setup): remember that, so the next tarball does not load again.
-                removedVersions.set(packageName, { versions: new Set(), at: Date.now() });
+                tarballDecisions.set(packageName, { seen: new Set(), removed: new Set(), filtered: false, at: Date.now() });
                 return null;
             }
         }
 
-        if (!decision.versions.has(version)) {
+        if (!decision.removed.has(version)) {
             return null;
         }
         return filterBlocks.get(packageName)?.security?.reason || `Version ${version} was removed by the security filter`;
+    }
+
+    /** The answer for a tarball whose metadata could not be loaded. */
+    private _unchecked(): string | null {
+        return this.config.errorHandling?.onFilterError === 'fail-closed'
+            ? 'Package metadata could not be checked (fail-closed mode)'
+            : null;
+    }
+
+    /** Verdaccio's access check for the package; true when the auth API is not available. */
+    private _canAccess(packageName: string, version: string, auth: unknown, req: Request): Promise<boolean> {
+        const allowAccess = (auth as { allow_access?: (...args: unknown[]) => void } | undefined)?.allow_access;
+        if (typeof allowAccess !== 'function') {
+            return Promise.resolve(true);
+        }
+        return new Promise(resolve => {
+            allowAccess.call(auth, { packageName, packageVersion: version }, (req as Request & { remote_user?: unknown }).remote_user,
+                (error: unknown, allowed?: boolean) => resolve(!error && !!allowed));
+        });
+    }
+
+    /** One load per package at a time; parallel requests wait for the same one. */
+    private _loadMetadataOnce(packageName: string, storage: unknown, req: Request): Promise<void> {
+        let load = metadataLoads.get(packageName);
+        if (!load) {
+            load = this._loadMetadata(packageName, storage, req).finally(() => metadataLoads.delete(packageName));
+            metadataLoads.set(packageName, load);
+        }
+        return load;
     }
 
     /** Ask Verdaccio for the package metadata; its filters, including this plugin's, run on the way. */
@@ -856,7 +933,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 name: packageName,
                 uplinksLook: true,
                 requestOptions: {
-                    host: req.hostname,
+                    host: req.host,
                     protocol: req.protocol,
                     headers: req.headers,
                     remoteAddress: req.socket?.remoteAddress,
@@ -989,7 +1066,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      */
     destroy(): void {
         warnedAt.clear();
-        removedVersions.clear();
+        tarballDecisions.clear();
+        loadAttempts.clear();
         this.logger.info('[Cleanup] Shutting down security filter plugin');
 
         try {
