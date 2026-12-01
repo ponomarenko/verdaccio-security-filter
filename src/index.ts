@@ -287,7 +287,6 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      * Register Express middleware to intercept package requests
      * Intercepts both metadata and tarball requests
      */
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     public register_middlewares(app: Application, _auth: IBasicAuth<SecurityConfig>, storage: IStorageManager<SecurityConfig>): void {
         this.logger.info('[Middleware] Registering security filter middleware');
         this.logger.info(`[Middleware] Config mode: ${this.config.mode || 'NOT SET'}`);
