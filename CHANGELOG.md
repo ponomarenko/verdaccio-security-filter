@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.9.0...v1.9.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* refuse tarballs of versions removed by filter_metadata ([#107](https://github.com/ponomarenko/verdaccio-security-filter/issues/107)) ([a4fe26c](https://github.com/ponomarenko/verdaccio-security-filter/commit/a4fe26c7614c93fc282ca29327f3891e37347620))
+
 ## [1.9.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.8.0...v1.9.0) (2026-11-30)
 
 
