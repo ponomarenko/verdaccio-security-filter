@@ -38,10 +38,18 @@ const TARBALL_DECISION_MS = 5 * 60 * 1000;
 /** A failed load, or a reload for a version the decision did not know, is not repeated within this window. */
 const RETRY_LOAD_MS = 30 * 1000;
 
+/**
+ * Why each version was removed, carried on the filtered metadata under a symbol: JSON.stringify skips symbol
+ * keys, so the reasons never reach a client, and object spreads keep them from one step to the next.
+ */
+const REMOVAL_REASONS = Symbol('removalReasons');
+type WithRemovalReasons = Package & { [REMOVAL_REASONS]?: Record<string, string> };
+
 interface TarballDecision {
     /** Versions filter_metadata saw; a version outside this set was published after the decision. */
     seen: Set<string>;
-    removed: Set<string>;
+    /** Removed versions and the reason of the check that removed them. */
+    removed: Map<string, string>;
     /** False for the placeholder stored when loading the metadata ran no filter (middleware-only setup). */
     filtered: boolean;
     at: number;
@@ -472,9 +480,14 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      * Removed dist-tags are not re-pointed: npm resolves ranges against what is left.
      * @private
      */
-    private _removeVersions(pkg: Package, removed: string[]): Package {
+    private _removeVersions(pkg: Package, removed: string[], reason: string | ((version: string) => string)): Package {
         if (removed.length === 0) {
             return pkg;
+        }
+
+        const reasons = { ...(pkg as WithRemovalReasons)[REMOVAL_REASONS] };
+        for (const version of removed) {
+            reasons[version] = typeof reason === 'function' ? reason(version) : reason;
         }
 
         const gone = new Set(removed);
@@ -491,7 +504,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             }
         }
 
-        return { ...pkg, versions, 'dist-tags': distTags };
+        return { ...pkg, versions, 'dist-tags': distTags, [REMOVAL_REASONS]: reasons } as WithRemovalReasons;
     }
 
     /**
@@ -524,9 +537,10 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         if (!this.config.dryRun) {
             const left = filtered.versions || {};
             const seen = Object.keys(packageInfo.versions || {});
+            const reasons = (filtered as WithRemovalReasons)[REMOVAL_REASONS] ?? {};
             tarballDecisions.set(packageInfo.name, {
                 seen: new Set(seen),
-                removed: new Set(seen.filter(version => !(version in left))),
+                removed: new Map(seen.filter(version => !(version in left)).map(version => [version, reasons[version] ?? ''])),
                 filtered: true,
                 at: Date.now(),
             });
@@ -584,7 +598,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 if (ruleBlocked.length > 0) {
                     this.logger.warn(`[filter_metadata] RULE FILTERED: ${packageName}: ${ruleBlocked.join(', ')}`);
                     this.metrics.recordFiltered(packageName, ruleBlocked, 'Version blocked by rules');
-                    pkg = this._removeVersions(pkg, ruleBlocked);
+                    pkg = this._removeVersions(pkg, ruleBlocked, 'Version blocked by rules');
                 }
             }
 
@@ -627,7 +641,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
                     this.logger.warn(`[filter_metadata] CVE FILTERED: ${packageName} - ${reason}: ${vulnerableVersions.join(', ')}`);
                     this.metrics.recordFiltered(packageName, vulnerableVersions, reason);
-                    pkg = this._removeVersions(pkg, vulnerableVersions);
+                    pkg = this._removeVersions(pkg, vulnerableVersions, reason);
                 }
             }
 
@@ -646,7 +660,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 if (rejected.versions.length > 0) {
                     this.logger.warn(`[filter_metadata] LICENSE FILTERED: ${packageName}: ${rejected.versions.join(', ')}`);
                     this.metrics.recordFiltered(packageName, rejected.versions, 'License not allowed');
-                    pkg = this._removeVersions(pkg, rejected.versions);
+                    const licenseReasons = new Map(rejected.results.map(([version, result]) => [version, result.reason]));
+                    pkg = this._removeVersions(pkg, rejected.versions, version => licenseReasons.get(version) || 'License not allowed');
                 }
             }
 
@@ -683,9 +698,9 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     if (versions.length > 0) {
                         this.logger.warn(`[filter_metadata] SIGNATURE FILTERED: ${packageName}: ${versions.join(', ')} - ${reason}`);
                         this.metrics.recordFiltered(packageName, versions, reason);
+                        pkg = this._removeVersions(pkg, versions, reason);
                     }
                 }
-                pkg = this._removeVersions(pkg, [...invalid, ...missing]);
             }
 
             // 3c. Provenance attestations - versions that lost provenance are removed. A whitelist entry is the
@@ -721,8 +736,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                 for (const [reason, versions] of byReason) {
                     this.logger.warn(`[filter_metadata] PROVENANCE FILTERED: ${packageName}: ${versions.join(', ')} - ${reason}`);
                     this.metrics.recordFiltered(packageName, versions, reason);
+                    pkg = this._removeVersions(pkg, versions, reason);
                 }
-                pkg = this._removeVersions(pkg, rejected.map(r => r.version));
             }
 
             // 4. Package Age Check
@@ -765,7 +780,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
                     if (removedVersions.length > 0) {
                         this.logger.warn(`[filter_metadata] VERSION AGE FILTERED: ${packageName}: ${removedVersions.join(', ')}`);
                         this.metrics.recordFiltered(packageName, removedVersions, 'Version too new');
-                        pkg = this._removeVersions(pkg, removedVersions);
+                        pkg = this._removeVersions(pkg, removedVersions, 'Version too new');
                     }
                 }
             }
@@ -797,7 +812,8 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
 
                     this.logger.warn(`[filter_metadata] AUTHOR FILTERED: ${packageName}: ${rejected.versions.join(', ')}`);
                     this.metrics.recordFiltered(packageName, rejected.versions, reason, 'author_blocked', details);
-                    pkg = this._removeVersions(pkg, rejected.versions);
+                    const authorReasons = new Map(rejected.results.map(([version, result]) => [version, result.reason]));
+                    pkg = this._removeVersions(pkg, rejected.versions, version => authorReasons.get(version) || reason);
                 }
             }
 
@@ -880,7 +896,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
             decision = tarballDecisions.get(packageName);
             if (!isFresh(decision)) {
                 // No filter ran (middleware-only setup): remember that, so the next tarball does not load again.
-                tarballDecisions.set(packageName, { seen: new Set(), removed: new Set(), filtered: false, at: Date.now() });
+                tarballDecisions.set(packageName, { seen: new Set(), removed: new Map(), filtered: false, at: Date.now() });
                 return null;
             }
         }
@@ -888,7 +904,11 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
         if (!decision.removed.has(version)) {
             return null;
         }
-        return filterBlocks.get(packageName)?.security?.reason || `Version ${version} was removed by the security filter`;
+        // The check that removed this version; a whole-package block has no per-version reason.
+        const reason = decision.removed.get(version) || filterBlocks.get(packageName)?.security?.reason;
+        return reason
+            ? `Version ${version} was removed by the security filter: ${reason}`
+            : `Version ${version} was removed by the security filter`;
     }
 
     /** The answer for a tarball whose metadata could not be loaded. */

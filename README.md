@@ -130,7 +130,7 @@ These wait for a concrete request:
 ### Prerequisites
 
 - Node.js >= 22.0.0
-- Verdaccio >= 5.0.0; 7.x recommended. Verdaccio 6 depends on a `minimatch` version with a known denial-of-service issue ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)), fixed in Verdaccio 7.
+- Verdaccio >= 5.0.0; 7.x or 6.11.4+ recommended. Verdaccio 6 releases before 6.11.4 depend on a `minimatch` version with known denial-of-service issues ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)); 6.11.4 ships `minimatch` 11.0.9, outside the affected ranges.
 
 ```bash
 npm install -g verdaccio
@@ -165,7 +165,7 @@ npm then resolves ranges against the versions that are left.
 ### Layer 2: Middleware (`register_middlewares`)
 Runs first on every `GET` request:
 1. Blocks packages by name: whitelist, patterns, scopes
-2. Blocks tarball downloads of blocked versions, even if a client has stale metadata or a lockfile. This covers the versions layer 1 removed (CVE, license, signatures, provenance, age, author): `npm ci` downloads the tarballs pinned in `package-lock.json` without asking for the metadata, so for a tarball without a decision younger than 5 minutes, or one for a version published after the decision, the middleware loads the package metadata through Verdaccio's storage, which runs layer 1. Parallel requests for a package share one load, and only clients that may read the package trigger it. The cost is one metadata load per package per 5 minutes during `npm ci`, which reaches the uplink when Verdaccio's cached copy is older than the uplink's `maxage`. If the metadata cannot be loaded, the tarball is served, or refused with `errorHandling.onFilterError: fail-closed`; the load is retried after 30 seconds. Needs both layers configured.
+2. Blocks tarball downloads of blocked versions, even if a client has stale metadata or a lockfile. This covers the versions layer 1 removed (CVE, license, signatures, provenance, age, author): `npm ci` downloads the tarballs pinned in `package-lock.json` without asking for the metadata, so for a tarball without a decision younger than 5 minutes, or one for a version published after the decision, the middleware loads the package metadata through Verdaccio's storage, which runs layer 1. Parallel requests for a package share one load, and only clients that may read the package trigger it. The cost is one metadata load per package per 5 minutes during `npm ci`, which reaches the uplink when Verdaccio's cached copy is older than the uplink's `maxage`. If the metadata cannot be loaded, the tarball is served, or refused with `errorHandling.onFilterError: fail-closed`; the load is retried after 30 seconds. The 403 names the check that removed the version, e.g. `Version 1.0.0 was removed by the security filter: License 'GPL-3.0' is not in allowed list`. Needs both layers configured.
 3. Turns a whole-package block from layer 1 into an HTTP error that carries the reason
 
 ### What a client sees
