@@ -1036,10 +1036,37 @@ describe('SecurityFilterPlugin', () => {
 
             expect(removed.res.status).toHaveBeenCalledWith(403);
             expect(removed.res.json).toHaveBeenCalledWith(expect.objectContaining({
-                error: expect.stringContaining('Version 1.0.0 was removed by the security filter'),
+                error: expect.stringContaining("Version 1.0.0 was removed by the security filter: License 'GPL-3.0' is not in allowed list"),
             }));
             expect(removed.next).not.toHaveBeenCalled();
             expect(kept.next).toHaveBeenCalled();
+        });
+
+        it('should name the check that removed each version', async () => {
+            const { filter, get, destroy } = setup({}, { authorFilter: { enabled: true, blockedAuthors: ['Mallory'] } });
+            const pkg = packument('reasons-lib');
+            for (const data of Object.values<any>(pkg.versions)) {
+                data.author = { name: 'Alice' };
+            }
+            pkg.versions['3.0.0'] = { name: 'reasons-lib', version: '3.0.0', license: 'MIT', author: { name: 'Mallory' } };
+            await filter.filter_metadata(pkg);
+
+            const byAuthor = await get('reasons-lib', '3.0.0');
+            const byLicense = await get('reasons-lib', '1.0.0');
+            destroy();
+
+            expect(byAuthor.res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringContaining('Author name "Mallory" is blocked') }));
+            expect(byLicense.res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringContaining("License 'GPL-3.0'") }));
+        });
+
+        it('should never put the removal reasons into the served metadata', async () => {
+            const { filter, destroy } = setup();
+
+            const result = await filter.filter_metadata(packument('hidden-reasons-lib'));
+            destroy();
+
+            expect(JSON.stringify(result)).not.toContain('GPL-3.0');
+            expect(Object.keys(result)).toEqual(Object.keys(packument('hidden-reasons-lib')));
         });
 
         it('should load the metadata through Verdaccio 7 storage once when no decision is cached', async () => {
