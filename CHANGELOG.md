@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.9.1...v1.10.0) (2026-12-03)
+
+
+### Features
+
+* name the check that removed a version in the tarball 403 ([#112](https://github.com/ponomarenko/verdaccio-security-filter/issues/112)) ([dae0dc6](https://github.com/ponomarenko/verdaccio-security-filter/commit/dae0dc68264c8e31162f1ccbdf07adbdfdce2409))
+
 ## [1.9.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.9.0...v1.9.1) (2026-12-01)
 
 
