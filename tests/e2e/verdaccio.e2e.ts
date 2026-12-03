@@ -15,7 +15,8 @@ import { ChildProcess, execFile, spawn } from 'child_process';
 import { AddressInfo } from 'net';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const START_VERDACCIO = "require('verdaccio').runServer(process.argv[1]).then(app => app.listen(Number(process.argv[2]), '127.0.0.1'))";
+/** E2E_VERDACCIO points at another Verdaccio install (CI runs the suite on Verdaccio 6 that way); default: the dev dependency. */
+const START_VERDACCIO = "require(process.env.E2E_VERDACCIO || 'verdaccio').runServer(process.argv[1]).then(app => app.listen(Number(process.argv[2]), '127.0.0.1'))";
 const VERSIONS = ['1.0.0', '1.5.0', '2.0.0'];
 const PUBLISHED = { '1.0.0': '2020-01-01T00:00:00.000Z', '1.5.0': '2021-01-01T00:00:00.000Z', '2.0.0': '2022-01-01T00:00:00.000Z' };
 

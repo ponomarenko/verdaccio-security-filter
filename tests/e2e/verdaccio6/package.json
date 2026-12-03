@@ -1,0 +1,8 @@
+{
+  "name": "verdaccio-security-filter-e2e-verdaccio6",
+  "private": true,
+  "description": "Verdaccio 6 for the end-to-end suite: E2E_VERDACCIO=tests/e2e/verdaccio6/node_modules/verdaccio",
+  "dependencies": {
+    "verdaccio": "6.11.4"
+  }
+}

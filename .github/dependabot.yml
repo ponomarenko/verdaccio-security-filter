@@ -18,6 +18,15 @@ updates:
       - dependency-name: '@verdaccio/types'
         update-types: ['version-update:semver-major']
 
+  # Verdaccio 6 for the end-to-end job "End-to-end (Verdaccio 6)"; majors stay with the root package.
+  - package-ecosystem: npm
+    directory: /tests/e2e/verdaccio6
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: verdaccio
+        update-types: ['version-update:semver-major']
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
