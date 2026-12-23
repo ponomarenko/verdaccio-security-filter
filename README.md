@@ -15,18 +15,18 @@ Advanced security filter plugin for Verdaccio with **dual-layer protection archi
 
 This plugin implements **two independent security layers** for complete protection:
 
-### Layer 1: Middleware (Always Active)
+### Layer 1: Metadata Filter (`filters` block)
+- ✅ **CVE vulnerability scanning** - OSV API integration
+- ✅ **License compliance** - SPDX validation
+- ✅ **Package age verification** - Block newly created packages
+- ✅ **Full metadata access** - Deep package inspection
+
+### Layer 2: Middleware (`middlewares` block)
 - ✅ **Whitelist/Blacklist filtering** - Control allowed packages
 - ✅ **Pattern-based blocking** - Block by regex patterns
 - ✅ **Scope control** - Filter by npm scopes
 - ✅ **Tarball interception** - Block downloads even if metadata cached
 - ✅ **Version blocking** - Block specific versions/ranges
-
-### Layer 2: Filter Metadata (Deep Inspection)
-- ✅ **CVE vulnerability scanning** - OSV API integration
-- ✅ **License compliance** - SPDX validation
-- ✅ **Package age verification** - Block newly created packages
-- ✅ **Full metadata access** - Deep package inspection
 
 > **Why two layers?** Middleware catches everything at HTTP level, while filter_metadata provides deep inspection when metadata is available. See [DUAL-LAYER-ARCHITECTURE.md](./DUAL-LAYER-ARCHITECTURE.md) for details.
 
@@ -139,7 +139,7 @@ npm install -g verdaccio
 ### Install Plugin
 
 ```bash
-# Install from npm (when published)
+# Install from npm
 npm install -g verdaccio-security-filter
 
 # Or install locally for development
@@ -194,7 +194,7 @@ The 403 for packages blocked in layer 1 (CVE, license, age, author, fail-closed 
 
 ### Quick Start (Middleware Only)
 
-Minimal configuration using only Layer 1 (Middleware):
+Minimal configuration using only Layer 2 (Middleware). It filters by name, scope and version; the CVE, license and age checks need the `filters` block:
 
 ```yaml
 middlewares:
@@ -211,29 +211,14 @@ middlewares:
 
 ### Full Protection (Dual-Layer)
 
-**Recommended:** Use both layers for maximum security:
+**Recommended:** Use both layers for maximum security. The YAML anchor (`&security-filter`) gives both blocks the same settings without repeating them:
 
 ```yaml
-# Enable filter_metadata (Layer 2)
-packages:
-  '@*/*':
-    access: $all
-    publish: $authenticated
-    proxy: npmjs
-    storage: security-filter  # Enable Layer 2!
-
-  '**':
-    access: $all
-    publish: $authenticated
-    proxy: npmjs
-    storage: security-filter  # Enable Layer 2!
-
-# Configure security filter
-middlewares:
-  security-filter:
+# Layer 1: Metadata filtering
+filters:
+  security-filter: &security-filter
     enabled: true
 
-    # Layer 1: Basic filtering (Middleware)
     mode: whitelist
     whitelist:
       packages: [lodash, express]
@@ -242,7 +227,6 @@ middlewares:
     blockedVersions:
       - "lodash@4.17.20"
 
-    # Layer 2: Deep inspection (filter_metadata)
     cveCheck:
       enabled: true
       autoBlock: true
@@ -254,7 +238,13 @@ middlewares:
     packageAge:
       enabled: true
       minPackageAgeDays: 7
+
+# Layer 2: Middleware interception, same settings
+middlewares:
+  security-filter: *security-filter
 ```
+
+> **CVE, license, age, author, signature and provenance checks run only under `filters`.** Set under `middlewares` alone they do nothing, and the plugin logs a `NOT ACTIVE` warning at start-up. The `packages` section needs no special setting.
 
 ### Advanced Configuration with CVE Scanning
 
@@ -724,21 +714,11 @@ See the [examples](./examples) directory for complete configuration examples:
 npm test
 
 # Run tests with coverage
-npm test:coverage
+npm run test:coverage
 
 # Run tests in watch mode
-npm test:watch
+npm run test:watch
 ```
-
-**Test Results:**
-- ✅ 108 tests passing
-- ✅ 60%+ code coverage
-- ✅ SecurityFilterPlugin: 21 tests
-- ✅ PackageAgeChecker: 13 tests
-- ✅ SecurityLogger: 16 tests
-- ✅ LicenseChecker: 15 tests
-- ✅ WhitelistChecker: 15 tests
-- ✅ AuthorChecker: 28 tests
 
 ## 🔧 Development
 
@@ -915,7 +895,8 @@ authorFilter:
 - Check plugin is listed in `config.yaml` under `filters`
 - Ensure plugin is installed globally or linked correctly
 
-### CVE scanning not working
+### CVE, license or age checks not working
+- Look for a `NOT ACTIVE` warning in the start-up log: these checks must be set under `filters`, not only under `middlewares`
 - Check internet connectivity to OSV API (https://api.osv.dev)
 - Verify `cveCheck.enabled` is `true`
 - Check cache directory permissions

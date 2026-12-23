@@ -16,18 +16,17 @@ packages:
     publish: $authenticated
     unpublish: $authenticated
     proxy: npmjs
-    storage: security-filter  # Enable filter_metadata
 
   '**':
     access: $all
     publish: $authenticated
     unpublish: $authenticated
     proxy: npmjs
-    storage: security-filter  # Enable filter_metadata
 
 # Security Filter Configuration - DUAL LAYER
-middlewares:
-  security-filter:
+# The anchor (&security-filter) is reused under `middlewares` below, so both layers get the same settings.
+filters:
+  security-filter: &security-filter
     enabled: true
 
     # Basic filtering mode
@@ -75,12 +74,12 @@ middlewares:
       minVersionAgeDays: 3    # Version must be at least 3 days old
       warnOnly: false         # Block (not just warn)
 
-    # Version blocking (Layer 2 - middleware)
+    # Version blocking (both layers)
     blockedVersions:
       - "lodash@4.17.20"      # Known vulnerable version
       - "minimist@1.2.5"      # Prototype pollution
 
-    # Version range rules (Layer 2 - middleware)
+    # Version range rules (both layers)
     versionRangeRules:
       - package: "minimist"
         range: "0.0.0 - 1.2.5"
@@ -91,13 +90,13 @@ middlewares:
         strategy: "block"
         reason: "Information disclosure vulnerability"
 
-    # Pattern-based blocking (Layer 2 - middleware)
+    # Pattern-based blocking (both layers)
     blockedPatterns:
       - "^evil-.*"
       - ".*-malicious$"
       - "^hack-.*"
 
-    # Scope control (Layer 2 - middleware)
+    # Scope control (both layers)
     blockedScopes:
       - "@malicious"
       - "@dangerous"
@@ -123,6 +122,10 @@ middlewares:
     #   repeatIntervalMinutes: 60
     #   secret: ${SECURITY_WEBHOOK_SECRET}   # HMAC-SHA256 signature for your own receiver
     #   events: [block, warn]   # warn adds decisions that are only logged
+
+# Layer 2: the same settings for the middleware
+middlewares:
+  security-filter: *security-filter
 
 # Web UI settings
 web:

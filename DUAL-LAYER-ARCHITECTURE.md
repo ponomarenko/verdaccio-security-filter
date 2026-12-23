@@ -4,6 +4,10 @@
 
 The `verdaccio-security-filter` plugin implements a **dual-layer protection architecture** to ensure comprehensive package security. This document explains how the two layers work together to provide complete protection against malicious or vulnerable packages.
 
+> **Configuration:** the filter layer is configured under `filters`, the middleware under `middlewares`. Give both the same settings. CVE, license, age, author, signature and provenance checks do nothing when set under `middlewares` alone.
+>
+> This document numbers the layers in the order a request meets them (middleware first); the README numbers the metadata filter as Layer 1.
+
 ## Architecture Design
 
 ```
@@ -339,14 +343,17 @@ Step 2: Dependency tries tarball
 
 ### Development Environment
 ```yaml
-middlewares:
-  security-filter:
+filters:
+  security-filter: &security-filter
     mode: blacklist
     blockedPatterns:
       - "^evil-.*"
     errorHandling:
       onFilterError: fail-open
       onCveCheckError: fail-open
+
+middlewares:
+  security-filter: *security-filter
 ```
 
 **Rationale:**
@@ -356,8 +363,8 @@ middlewares:
 
 ### Staging Environment
 ```yaml
-middlewares:
-  security-filter:
+filters:
+  security-filter: &security-filter
     mode: whitelist
     whitelist:
       packages: [lodash, express]
@@ -368,6 +375,9 @@ middlewares:
     errorHandling:
       onFilterError: fail-open
       onCveCheckError: fail-closed
+
+middlewares:
+  security-filter: *security-filter
 ```
 
 **Rationale:**
@@ -377,8 +387,8 @@ middlewares:
 
 ### Production Environment
 ```yaml
-middlewares:
-  security-filter:
+filters:
+  security-filter: &security-filter
     mode: whitelist
     whitelist:
       packages: [lodash, express]
@@ -397,6 +407,9 @@ middlewares:
     errorHandling:
       onFilterError: fail-closed
       onCveCheckError: fail-closed
+
+middlewares:
+  security-filter: *security-filter
 ```
 
 **Rationale:**
@@ -540,16 +553,15 @@ middlewares:
 **New configuration (dual-layer):**
 ```yaml
 # Layer 2: Deep inspection
-packages:
-  '**':
-    storage: security-filter
-
-# Layer 1: Fast filtering
-middlewares:
-  security-filter:
+filters:
+  security-filter: &security-filter
     blockedPatterns: ["^evil-.*"]
     cveCheck:
       enabled: true
+
+# Layer 1: Fast filtering, same settings
+middlewares:
+  security-filter: *security-filter
 ```
 
 ## FAQ
@@ -564,7 +576,7 @@ A: Layer 1 for fast filtering (patterns, scopes). Layer 2 for deep analysis (CVE
 A: Layer 1 blocks first (faster). Layer 2 never executes.
 
 **Q: Can I disable Layer 2?**
-A: Yes, simply don't add `storage: security-filter` to your packages config.
+A: Yes, leave out the `filters` block. CVE, license, age, author, signature and provenance checks are then off.
 
 **Q: What's the performance impact?**
 A: Layer 1 adds < 1ms. Layer 2 adds 50-200ms (with caching).

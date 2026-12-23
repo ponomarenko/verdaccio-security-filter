@@ -117,10 +117,12 @@ interface Registry {
     get(urlPath: string): Promise<{ status: number; body: any }>;
     request(method: string, urlPath: string, body?: unknown): Promise<{ status: number; body: any }>;
     stop(): Promise<void>;
+    /** Everything Verdaccio has logged so far. */
+    output(): string;
     url: string;
 }
 
-async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Registry> {
+async function startRegistry(pluginConfig: Record<string, unknown>, { middlewareOnly = false } = {}): Promise<Registry> {
     const uplink = createUplink();
     const uplinkPort = await listen(uplink);
 
@@ -141,9 +143,9 @@ async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Reg
             '**': { access: '$all', publish: '$authenticated', proxy: 'mock' },
         },
         // Both layers, as the README tells users to configure it.
-        filters: { 'security-filter': config },
+        ...(middlewareOnly ? {} : { filters: { 'security-filter': config } }),
         middlewares: { 'security-filter': config },
-        log: { type: 'stdout', format: 'json', level: 'fatal' },
+        log: { type: 'stdout', format: 'json', level: 'warn' },
     }));
 
     const port = await freePort();
@@ -184,6 +186,7 @@ async function startRegistry(pluginConfig: Record<string, unknown>): Promise<Reg
 
     return {
         url,
+        output: () => output,
         request,
         get: urlPath => request('GET', urlPath),
         async stop() {
@@ -361,6 +364,23 @@ describe('plugin inside a running Verdaccio', () => {
             expect(removed.status).toBe(403);
             expect(removed.body.error).toContain('Version 1.0.0 was removed by the security filter');
             expect((await registry.get('/demo-pkg/-/demo-pkg-2.0.0.tgz')).status).toBe(200);
+        });
+    });
+
+    describe('checks without a filters block', () => {
+        const licenses = { blocked: ['GPL-3.0'] };
+
+        it('warns at start-up that they are not active', async () => {
+            registry = await startRegistry({ licenses }, { middlewareOnly: true });
+            expect(registry.output()).toContain('NOT ACTIVE: licenses.');
+            expect(versionsOf(await registry.get('/demo-pkg'))).toEqual(VERSIONS);
+        });
+
+        it('does not warn when both blocks are configured', async () => {
+            registry = await startRegistry({ licenses });
+            await registry.get('/demo-pkg');
+            expect(registry.output()).toContain('LICENSE FILTERED');
+            expect(registry.output()).not.toContain('NOT ACTIVE');
         });
     });
 
