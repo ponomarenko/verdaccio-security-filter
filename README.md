@@ -473,10 +473,38 @@ Recommended before turning on `cveCheck.autoBlock`, a license policy or the auth
 | `cveCheck.autoBlock` | `boolean` | `false` | Remove vulnerable versions from metadata (whole package blocked if every version is vulnerable) |
 | `cveCheck.updateInterval` | `number` | `24` | How long a package's vulnerability data is cached (hours) |
 | `cveCheck.cacheDir` | `string` | `./.security-cache` | Cache directory path |
+| `cveCheck.url` | `string` | `https://api.osv.dev` | Base URL of an OSV-compatible API, see [Proxies and closed networks](#proxies-and-closed-networks) |
 
 > **Note on removed versions and dist-tags:** whenever a check removes versions (CVE `autoBlock`, license, author, age, version rules, `whitelist.versions`), the other versions stay installable. The plugin drops every dist-tag that points to a removed version. Verdaccio then points `latest` at the highest version that is left (verified with Verdaccio 6.2), so `npm install <pkg>` keeps working. Other dist-tags that pointed to a removed version are gone.
 
 > **When OSV is unreachable:** a lookup gets one retry with a 5 second timeout each. After a failure the same package is not looked up again for 60 seconds. Previously cached data, even if older than `updateInterval`, keeps being used. With no cached data, `errorHandling.onCveCheckError` decides: `fail-open` serves the package unchecked, `fail-closed` blocks it.
+
+### Proxies and closed networks
+
+The CVE check sends package names to `https://api.osv.dev`. No other check makes requests of its own.
+
+**Behind an HTTP proxy**, set these environment variables for the Verdaccio process:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=localhost,127.0.0.1,.internal.example.com
+export NODE_USE_ENV_PROXY=1
+```
+
+`NODE_USE_ENV_PROXY` needs Node.js 22.21 or 24. Do not leave it out: Verdaccio reads `HTTPS_PROXY` for its uplinks by itself, so packages keep arriving, but the plugin's requests (OSV and webhooks) ignore the proxy without it. The same goes for `https_proxy` in `config.yaml`, which covers only the uplinks. If the proxy re-signs TLS traffic, point `NODE_EXTRA_CA_CERTS` at its CA certificate.
+
+**With an internal mirror**, set `cveCheck.url`. The plugin sends `POST <url>/v1/query`, so a reverse proxy that forwards to `https://api.osv.dev` is enough:
+
+```yaml
+cveCheck:
+  enabled: true
+  autoBlock: true
+  url: https://osv.internal.example.com
+```
+
+An invalid URL is reported at start-up. The plugin never falls back to the public API, so package names do not leave your network by accident.
+
+**Check that it works.** With the default `onCveCheckError: fail-open`, packages are served unchecked while OSV is unreachable, and the log says `CVE check failed`. In a closed network, use `fail-closed` once lookups work. Without any route to OSV, leave `cveCheck` off and block known versions with `versionRangeRules`; the license, age, signature, provenance and typosquatting checks work without OSV.
 
 ### How severity is determined
 
@@ -942,7 +970,7 @@ authorFilter:
 
 ### CVE, license or age checks not working
 - Look for a `NOT ACTIVE` warning in the start-up log: these checks must be set under `filters`, not only under `middlewares`
-- Check internet connectivity to OSV API (https://api.osv.dev)
+- Check connectivity to the OSV API (https://api.osv.dev or `cveCheck.url`). Behind a proxy, see [Proxies and closed networks](#proxies-and-closed-networks)
 - Verify `cveCheck.enabled` is `true`
 - Check cache directory permissions
 - Review logs for API errors

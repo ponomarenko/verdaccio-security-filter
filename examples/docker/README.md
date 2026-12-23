@@ -49,4 +49,4 @@ docker compose down -v
 
 - Change the rules in [config.yaml](./config.yaml), then run `docker compose up --build -d` again. Start with `dryRun: true` on a registry that is already in use.
 - The demo lets anyone read and nobody sign up, and listens on `127.0.0.1` only. Set up [authentication](https://verdaccio.org/docs/authentication) and HTTPS before you open it to a network.
-- The CVE check sends package names to [api.osv.dev](https://osv.dev/), so the container needs access to it.
+- The CVE check sends package names to [api.osv.dev](https://osv.dev/), so the container needs access to it. Behind a proxy, see [Proxies and closed networks](../../README.md#proxies-and-closed-networks).
