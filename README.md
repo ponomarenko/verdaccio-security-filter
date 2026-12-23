@@ -1,34 +1,76 @@
-# Verdaccio Security Filter Plugin
+# Verdaccio Security Filter
 
-Advanced security filter plugin for Verdaccio with **dual-layer protection architecture** combining middleware interception and metadata filtering for comprehensive package security.
+Stops vulnerable, malicious and freshly published npm packages at your [Verdaccio](https://verdaccio.org/) registry, before `npm install` or `npm ci` can download them.
 
 [![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/badges/StandWithUkraine.svg)](https://stand-with-ukraine.pp.ua)
 [![npm version](https://img.shields.io/npm/v/verdaccio-security-filter.svg)](https://www.npmjs.com/package/verdaccio-security-filter)
 [![npm downloads](https://img.shields.io/npm/dm/verdaccio-security-filter.svg)](https://www.npmjs.com/package/verdaccio-security-filter)
 [![CI](https://github.com/ponomarenko/verdaccio-security-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/ponomarenko/verdaccio-security-filter/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ponomarenko/verdaccio-security-filter/badge)](https://scorecard.dev/viewer/?uri=github.com/ponomarenko/verdaccio-security-filter)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)]()
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](./package.json)
-[![Verdaccio](https://img.shields.io/badge/Verdaccio-6.x%20%7C%207.x-orange)]()
+[![Verdaccio](https://img.shields.io/badge/Verdaccio-6.x%20%7C%207.x-orange)](https://verdaccio.org/)
 
-## 🏗️ Dual-Layer Architecture
+## Quick start
 
-This plugin implements **two independent security layers** for complete protection:
+```bash
+npm install -g verdaccio-security-filter
+```
 
-### Layer 1: Metadata Filter (`filters` block)
-- ✅ **CVE vulnerability scanning** - OSV API integration
-- ✅ **License compliance** - SPDX validation
-- ✅ **Package age verification** - Block newly created packages
-- ✅ **Full metadata access** - Deep package inspection
+Add this to Verdaccio's `config.yaml` and restart it. If the file already has a `filters` or `middlewares` block (the default config does), put the `security-filter` entry inside it: YAML does not allow the same key twice.
 
-### Layer 2: Middleware (`middlewares` block)
-- ✅ **Whitelist/Blacklist filtering** - Control allowed packages
-- ✅ **Pattern-based blocking** - Block by regex patterns
-- ✅ **Scope control** - Filter by npm scopes
-- ✅ **Tarball interception** - Block downloads even if metadata cached
-- ✅ **Version blocking** - Block specific versions/ranges
+```yaml
+filters:
+  security-filter: &security-filter
+    dryRun: true              # only logs; remove this line to start blocking
+    cveCheck:
+      enabled: true
+      autoBlock: true
+      severity: [high, critical]
+    packageAge:
+      enabled: true
+      minVersionAgeDays: 3
 
-> **Why two layers?** Middleware catches everything at HTTP level, while filter_metadata provides deep inspection when metadata is available. See [DUAL-LAYER-ARCHITECTURE.md](./DUAL-LAYER-ARCHITECTURE.md) for details.
+middlewares:
+  security-filter: *security-filter
+```
+
+The log now shows what would be blocked:
+
+```
+[Security Filter] [DRY RUN] [filter_metadata] lodash: would remove 115 of 117 version(s)
+```
+
+Without `dryRun`, npm resolves ranges to the versions that are left, and a lockfile pinned to a removed version fails with the reason:
+
+```
+npm error 403 403 Forbidden - GET http://localhost:4873/lodash/-/lodash-4.17.19.tgz - Package blocked by security filter: Version 4.17.19 was removed by the security filter: Package has 115 vulnerable version(s)
+```
+
+More setups: [full protection](#full-protection-dual-layer), [whitelist only](#enterprise-whitelist-mode), [all options](#-configuration-reference).
+
+## Do you need it?
+
+Verdaccio ships with its own filter, [`@verdaccio/package-filter`](https://www.npmjs.com/package/@verdaccio/package-filter). If blocking by name, version and age is enough, use that one: there is nothing to install. Both can run side by side under `filters`.
+
+| | Built-in `package-filter` | `security-filter` |
+|---|---|---|
+| Block by name, scope, version range | ✅ globs | ✅ regular expressions, exact scopes |
+| Hide versions younger than N days | ✅ | ✅ |
+| Known vulnerabilities and malware (OSV) | ❌ | ✅ by severity |
+| License policy | ❌ | ✅ SPDX expressions |
+| npm registry signatures | ❌ | ✅ |
+| Provenance downgrade (stolen npm token) | ❌ | ✅ presence, not Sigstore verification |
+| Typosquatting | ❌ | ✅ |
+| Approved packages only (whitelist mode) | ❌ | ✅ |
+| Dry run | ❌ | ✅ |
+| Metrics and webhook / Slack alerts | ❌ | ✅ |
+| Tarball of a blocked version, as `npm ci` requests it | 404; on Verdaccio 7 a tarball already in the cache is still served | 403 with the reason, cached or not |
+| Exceptions that override every rule (`allow`) | ✅ | ❌ |
+| Replace a blocked version with an older one | ✅ | ❌ |
+| Freeze the registry at a date, hide deprecated versions | ✅ | ❌ |
+| Installation | included | separate package, Node.js 22+ |
+
+<sub>Compared in December 2026: `package-filter` 13.3 on Verdaccio 6 and 14.0.0-next on Verdaccio 7.</sub>
 
 ## 🚀 Features
 
@@ -152,7 +194,7 @@ npm link
 
 ## 🔧 How It Works
 
-The plugin works in two layers. Configure both: the same settings go under `filters` and under `middlewares`.
+The plugin works in two layers. Configure both: the same settings go under `filters` and under `middlewares`. See [DUAL-LAYER-ARCHITECTURE.md](./DUAL-LAYER-ARCHITECTURE.md) for the design.
 
 ### Layer 1: Metadata Filtering (`filter_metadata`)
 Runs inside Verdaccio when package metadata is read, so it sees every version:
@@ -192,7 +234,7 @@ The 403 for packages blocked in layer 1 (CVE, license, age, author, fail-closed 
 
 ## ⚙️ Configuration
 
-### Quick Start (Middleware Only)
+### Middleware Only
 
 Minimal configuration using only Layer 2 (Middleware). It filters by name, scope and version; the CVE, license and age checks need the `filters` block:
 
