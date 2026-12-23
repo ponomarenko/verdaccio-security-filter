@@ -17,6 +17,7 @@ export interface CVECheckConfig {
     autoBlock: boolean;
     updateInterval?: number; // hours
     cacheDir?: string;
+    url?: string; // Base URL of an OSV-compatible API (default https://api.osv.dev)
 }
 
 export interface WhitelistConfig {
