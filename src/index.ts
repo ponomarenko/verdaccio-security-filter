@@ -45,6 +45,16 @@ const RETRY_LOAD_MS = 30 * 1000;
 const REMOVAL_REASONS = Symbol('removalReasons');
 type WithRemovalReasons = Package & { [REMOVAL_REASONS]?: Record<string, string> };
 
+/** Checks that only filter_metadata runs; in the `middlewares` block alone they do nothing. */
+const FILTER_ONLY_CHECKS: Record<string, (config?: SecurityConfig) => boolean> = {
+    cveCheck: config => !!config?.cveCheck?.enabled,
+    licenses: config => new LicenseChecker(config?.licenses).enabled,
+    packageAge: config => !!config?.packageAge?.enabled,
+    authorFilter: config => !!config?.authorFilter?.enabled,
+    signatures: config => !!config?.signatures?.enabled,
+    provenance: config => !!config?.provenance?.enabled,
+};
+
 interface TarballDecision {
     /** Versions filter_metadata saw; a version outside this set was published after the decision. */
     seen: Set<string>;
@@ -88,6 +98,8 @@ function forbiddenBody(packageName: string, reason: string, extra: Record<string
 export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityConfig>, IPluginStorageFilter<SecurityConfig> {
     public logger: SecurityLogger;
     public config: SecurityConfig;
+    /** The whole Verdaccio config, not only this plugin's block. */
+    private readonly verdaccioConfig: any;
     private readonly securityRules: SecurityRules;
     private readonly blockedPatternRegexes: RegExp[];
     private readonly metrics: MetricsCollector;
@@ -109,6 +121,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
      */
     constructor(config: SecurityConfig, options: PluginOptions<SecurityConfig>) {
         this.config = config || {} as SecurityConfig;
+        this.verdaccioConfig = options.config;
 
         // Set default error handling strategy if not provided
         if (!this.config.errorHandling) {
@@ -230,6 +243,24 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     }
 
     /**
+     * Warn about checks set under `middlewares` but not under `filters`: they would silently protect nothing.
+     * @private
+     */
+    private _warnChecksWithoutFilter(): void {
+        if (!this.verdaccioConfig?.middlewares) {
+            return; // not the full Verdaccio config, so nothing can be said about `filters`
+        }
+
+        const filterConfig = this.verdaccioConfig.filters?.['security-filter'];
+        const inactive = Object.keys(FILTER_ONLY_CHECKS)
+            .filter(check => FILTER_ONLY_CHECKS[check](this.config) && !FILTER_ONLY_CHECKS[check](filterConfig));
+
+        if (inactive.length > 0) {
+            this.logger.warn(`NOT ACTIVE: ${inactive.join(', ')}. Set under "middlewares" only, but these checks run under "filters": copy the settings to filters.security-filter in config.yaml`);
+        }
+    }
+
+    /**
      * Get list of enabled features
      * @private
      */
@@ -314,6 +345,7 @@ export default class SecurityFilterPlugin implements IPluginMiddleware<SecurityC
     public register_middlewares(app: Application, auth: IBasicAuth<SecurityConfig>, storage: IStorageManager<SecurityConfig>): void {
         this.logger.info('[Middleware] Registering security filter middleware');
         this.logger.info(`[Middleware] Config mode: ${this.config.mode || 'NOT SET'}`);
+        this._warnChecksWithoutFilter();
 
         // Middleware to intercept all package requests
         app.use(async (req: Request, res: Response, next: NextFunction): Promise<void> => {

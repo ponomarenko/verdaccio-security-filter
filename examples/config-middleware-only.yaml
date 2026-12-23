@@ -6,8 +6,8 @@ storage: ./storage
 plugins: ./plugins
 
 # Security Filter Configuration (Middleware-only)
-# IMPORTANT: This plugin works ONLY through middleware interception
-# No need for 'filters' section - all filtering is done via middleware
+# Filters by name, scope and version only. CVE, license, age, author, signature and provenance
+# checks need a `filters` section too: see config-full-protection.yaml
 middlewares:
   security-filter:
     enabled: true
@@ -72,7 +72,6 @@ uplinks:
     url: https://registry.npmjs.org/
 
 # Package access control
-# NOTE: No 'storage' field needed - plugin works through middleware only
 packages:
   '@*/*':
     access: $all
