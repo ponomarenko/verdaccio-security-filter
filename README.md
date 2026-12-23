@@ -1002,6 +1002,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## 📞 Support
 
+- **Questions**: [GitHub Discussions](https://github.com/ponomarenko/verdaccio-security-filter/discussions)
 - **Issues**: [GitHub Issues](https://github.com/ponomarenko/verdaccio-security-filter/issues)
 - **Documentation**: [README](./README.md)
 - **Examples**: [Configuration Examples](./examples)

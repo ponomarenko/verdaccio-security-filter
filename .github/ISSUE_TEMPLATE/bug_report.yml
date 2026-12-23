@@ -1,0 +1,49 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Can a package be downloaded although your rules should block it?** Do not post it here, [report it privately](https://github.com/ponomarenko/verdaccio-security-filter/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: Name the package and version, and the command you ran.
+      placeholder: "`npm install lodash@4.17.21` fails with 403, but no rule matches this version."
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Plugin configuration
+      description: The `security-filter` blocks under both `filters` and `middlewares` in `config.yaml`. Remove tokens, webhook URLs and internal host names.
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Verdaccio log
+      description: The lines that contain `Security Filter`, from start-up to the problem. Remove tokens and internal host names.
+      render: text
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: 1.11.0
+    validations:
+      required: true
+  - type: input
+    id: verdaccio-version
+    attributes:
+      label: Verdaccio version
+      placeholder: 7.2.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Node.js version and package manager
+      placeholder: Node.js 24.22.1, npm 11.19.1

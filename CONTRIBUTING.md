@@ -4,7 +4,8 @@ Thanks for helping improve verdaccio-security-filter! Bug reports, ideas and pul
 
 ## Reporting issues
 
-- **Bugs and feature requests:** open a [GitHub issue](https://github.com/ponomarenko/verdaccio-security-filter/issues). For a bug, include your plugin and Verdaccio versions, the relevant config and the log output.
+- **Questions:** ask in [GitHub Discussions](https://github.com/ponomarenko/verdaccio-security-filter/discussions).
+- **Bugs and feature requests:** open a [GitHub issue](https://github.com/ponomarenko/verdaccio-security-filter/issues/new/choose). For a bug, include your plugin and Verdaccio versions, the relevant config and the log output.
 - **Security vulnerabilities:** do not open a public issue. Report them privately through [GitHub Security Advisories](https://github.com/ponomarenko/verdaccio-security-filter/security/advisories/new).
 
 ## Development setup

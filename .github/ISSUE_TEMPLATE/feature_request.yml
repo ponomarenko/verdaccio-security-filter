@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a new check, option or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      placeholder: We need to block packages that…
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should the plugin do?
+      description: If it needs a new option, show how you would write it in `config.yaml`.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle it today?

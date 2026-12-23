@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or configuration help
+    url: https://github.com/ponomarenko/verdaccio-security-filter/discussions/new?category=q-a
+    about: Ask in Discussions, so that others can find the answer.
+  - name: Security vulnerability or filter bypass
+    url: https://github.com/ponomarenko/verdaccio-security-filter/security/advisories/new
+    about: Report it privately. A way to download something the rules should block counts as a vulnerability.
