@@ -1,0 +1,41 @@
+# Demo registry: npmjs.org behind verdaccio-security-filter
+storage: /verdaccio/storage/data
+plugins: /verdaccio/plugins
+
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    max_users: -1             # no sign-up in the demo
+
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+
+packages:
+  '@*/*':
+    access: $all
+    publish: $authenticated
+    proxy: npmjs
+  '**':
+    access: $all
+    publish: $authenticated
+    proxy: npmjs
+
+filters:
+  security-filter: &security-filter
+    # dryRun: true            # log decisions without blocking
+    cveCheck:
+      enabled: true
+      autoBlock: true
+      severity: [high, critical]
+      cacheDir: /verdaccio/storage/.security-cache
+    packageAge:
+      enabled: true
+      minVersionAgeDays: 3
+    typosquatting:
+      enabled: true
+
+middlewares:
+  security-filter: *security-filter
+
+log: { type: stdout, format: pretty, level: warn }
