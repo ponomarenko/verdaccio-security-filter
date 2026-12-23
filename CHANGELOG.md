@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.10.0...v1.10.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* warn when checks are set under middlewares only, correct the documented configs ([#120](https://github.com/ponomarenko/verdaccio-security-filter/issues/120)) ([ee09374](https://github.com/ponomarenko/verdaccio-security-filter/commit/ee09374673d925b9e0ab03a864c962c6e26aeb00))
+
 ## [1.10.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.9.1...v1.10.0) (2026-12-03)
 
 
