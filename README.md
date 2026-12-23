@@ -703,6 +703,7 @@ errorHandling:
 ## 📖 Examples
 
 See the [examples](./examples) directory for complete configuration examples:
+- [docker](./examples/docker) - Runnable demo: Verdaccio with the plugin and a blocked package
 - [basic.yaml](./examples/basic.yaml) - Simple setup for small teams
 - [enterprise.yaml](./examples/enterprise.yaml) - Comprehensive security setup
 - [high-security.yaml](./examples/high-security.yaml) - Maximum security configuration

@@ -46,8 +46,11 @@ describe('warning about checks that need the filters block', () => {
 
 describe('documented configurations', () => {
     const documented: [string, any][] = [];
-    for (const file of fs.readdirSync(path.join(ROOT, 'examples'))) {
-        documented.push([`examples/${file}`, yaml.load(fs.readFileSync(path.join(ROOT, 'examples', file), 'utf8'))]);
+    for (const file of fs.readdirSync(path.join(ROOT, 'examples'), { recursive: true, encoding: 'utf8' })) {
+        // docker-compose.yaml is not a Verdaccio config
+        if (file.endsWith('.yaml') && !file.endsWith('docker-compose.yaml')) {
+            documented.push([`examples/${file}`, yaml.load(fs.readFileSync(path.join(ROOT, 'examples', file), 'utf8'))]);
+        }
     }
     for (const file of ['README.md', 'DUAL-LAYER-ARCHITECTURE.md']) {
         const blocks = fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/^```yaml\n([\s\S]*?)^```/gm);

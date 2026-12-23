@@ -1,0 +1,13 @@
+name: verdaccio-security-filter-demo
+
+services:
+  verdaccio:
+    build: .
+    ports:
+      # Reachable from this machine only: the demo registry has no access control.
+      - "127.0.0.1:4873:4873"
+    volumes:
+      - storage:/verdaccio/storage
+
+volumes:
+  storage:
