@@ -12,6 +12,8 @@ Stops vulnerable, malicious and freshly published npm packages at your [Verdacci
 
 ## Quick start
 
+Want to see it block something first? Run the [Docker demo](./examples/docker): one command, nothing to configure.
+
 ```bash
 npm install -g verdaccio-security-filter
 ```
