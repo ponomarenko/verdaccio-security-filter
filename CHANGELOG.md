@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.10.1...v1.11.0) (2026-12-23)
+
+
+### Features
+
+* add cveCheck.url and document proxies and closed networks ([#126](https://github.com/ponomarenko/verdaccio-security-filter/issues/126)) ([219c1b3](https://github.com/ponomarenko/verdaccio-security-filter/commit/219c1b3a88efde6ea686206b8d4b706ec250dfd1))
+
 ## [1.10.1](https://github.com/ponomarenko/verdaccio-security-filter/compare/v1.10.0...v1.10.1) (2026-12-23)
 
 
